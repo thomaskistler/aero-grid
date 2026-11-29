@@ -40,7 +40,8 @@ class MenuIconTests(unittest.TestCase):
                     opaque_colors = {
                         pixel[:3] for row in rows for pixel in row if pixel[3] == 255
                     }
-                    self.assertEqual(opaque_colors, {icons.green(light)})
+                    expected = (0x0F, 0x6B, 0x78) if light else icons.emblem_color()
+                    self.assertEqual(opaque_colors, {expected})
             self.assertEqual([[pixel[3] for pixel in row] for row in variants[0]],
                              [[pixel[3] for pixel in row] for row in variants[1]])
 

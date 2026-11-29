@@ -74,6 +74,8 @@ local function testModernThemeBuilds()
     assertions.assertEqual(resolved.rgb.textFaint, 0xC4CDD3)
     assertions.assertEqual(resolved.rgb.surface, 0x212830)
     assertions.assertEqual(resolved.rgb.canvas, 0x0A0C0E)
+    assertions.assertEqual(resolved.rgb.debriefBg, resolved.rgb.green)
+    assertions.assertEqual(resolved.rgb.debriefText, resolved.rgb.canvas)
     for key, fallback in pairs({
         chartCyan = "cyan",
         chartGreen = "green",
@@ -127,6 +129,9 @@ local function testModernLightTheme()
     assertions.assertEqual(tokens.canvas, 0xE5EAF0)
     assertions.assertEqual(tokens.surface, 0xFFFFFF)
     assertions.assertEqual(tokens.text, 0x17212B)
+    assertions.assertEqual(tokens.debriefBg, 0x0F6B78)
+    assertions.assertEqual(tokens.debriefText, 0xFFFFFF)
+    assert(theme.contrast(quantized(tokens.debriefBg), quantized(tokens.debriefText)) >= 4.5)
     assertions.assertEqual(tokens.critical, 0xC92D2D)
     assertions.assertEqual(#resolved.warnings, 0)
     assertions.assertEqual(#resolved.notices, 0, "designed light palette must not need correction or lose its tints")
