@@ -16,6 +16,8 @@
 ---@field cyan integer
 ---@field blue integer Active-flight indication.
 ---@field green integer
+---@field debriefBg integer
+---@field debriefText integer
 ---@field amber integer
 ---@field orange integer
 ---@field critical integer
@@ -770,6 +772,8 @@ function theme.build(mode)
         end
     end
 
+    tokens.debriefBg = definition.light and 0x0F6B78 or tokens.green
+    tokens.debriefText = definition.light and 0xFFFFFF or tokens.canvas
     local colors = toDisplay(tokens)
     return {
         mode = mode,

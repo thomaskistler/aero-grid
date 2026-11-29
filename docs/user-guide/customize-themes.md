@@ -10,6 +10,9 @@ Choose **Theme** in the widget settings.
 | **Light** | Light, opaque panels on AeroGrid's light background. |
 | **Glass** | Translucent panels over the radio theme background, with automatic light/dark colors and opacity. |
 
+The AeroGrid logo and debrief bar are teal in Light and green in Dark.
+The Light debrief bar uses white text.
+
 Glass uses the background image's average brightness to choose panel colors
 and opacity. Text and status accents stay fully opaque. If the image cannot be
 read, Glass uses dark panels at 80% opacity.

@@ -146,6 +146,8 @@ local preparing = pill()
 assert(string.find(preparing, "^PREPARING DEBRIEF %d+%%$"), "the bar says it is preparing: " .. tostring(preparing))
 local ui = context.debriefPill.ui
 local green = ui.meter.properties.color
+assert(green == context.theme.color.green, "the dark debrief keeps its green accent")
+assert(ui.label.properties.color == context.theme.color.canvas, "the dark debrief keeps its existing text color")
 assert(ui.fill.properties.color ~= green and not ui.meter.hidden, "a muted track fills with green as it builds")
 assert(
     ui.fill.properties.opacity == nil and ui.bottom.properties.color == ui.fill.properties.color,
@@ -322,4 +324,40 @@ assert(not context.debrief and not pill() and #context.errors == 0, "reset remov
 -- with task enrollment.
 assert(worst < 18500, "pill callback exceeded budget: " .. worst)
 runtime.byId.debrief = realDebrief
+
+local light = fixture.createLoaded(nil, { Layout = "review-navigation", Theme = "modern-light" }, nil, definition)
+local lightResult = makeResult("Light")
+light.serviceRuntime.byId.debrief = {
+    result = function()
+        return lightResult
+    end,
+}
+assert(
+    fixture.pumpUntil(light, function(host)
+        return host.debriefPill and host.debriefPill.ui and host.debriefPill.progress ~= nil
+    end, 100, 5),
+    "the light debrief shows preparation"
+)
+local lightUi = light.debriefPill.ui
+assert(lightUi.meter.properties.color == lcd.RGB(0x0F6B78), "the light progress fill uses teal")
+assert(lightUi.label.properties.color == lcd.RGB(0xFFFFFF), "the light preparing label uses white text")
+local packedTrack = lightUi.track >> 16
+local trackRgb = ((packedTrack >> 11 & 31) * 255 // 31) * 65536
+    + ((packedTrack >> 5 & 63) * 255 // 63) * 256
+    + (packedTrack & 31) * 255 // 31
+assert(
+    light.themeBuilder.contrast(light.theme.rgb.debriefText, trackRgb) >= 4.5,
+    "white preparing text stays readable on the quantized muted track"
+)
+assert(
+    fixture.pumpUntil(light, function(host)
+        return host.debrief and host.debriefModule.ready(host.debrief)
+    end, 1000, 5),
+    "the light debrief finishes building"
+)
+fixture.pump(light, 2)
+assert(lightUi.fill.properties.color == lcd.RGB(0x0F6B78), "the ready light bar is teal")
+assert(lightUi.bottom.properties.color == lightUi.fill.properties.color, "the full ready bar uses one color")
+assert(lightUi.arrow.properties.color == lcd.RGB(0xFFFFFF), "the light ready arrow uses white")
+assert(lightUi.label.properties.color == lcd.RGB(0xFFFFFF), "the light ready label stays white")
 print("Debrief pill integration passed; worst callback: " .. worst .. " instructions")

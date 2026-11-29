@@ -943,6 +943,7 @@ local PILL_TEXTS = {
 }
 local PILL_PAD = 4
 local PILL_TRACK_MIX = 55
+local PILL_LIGHT_TRACK_MIX = 90
 
 --- Fit the bottom bar to the zone. Outside fullscreen, opening needs a long press.
 function view.pillFit(host, fullscreen, width, height, shown, progress)
@@ -997,13 +998,13 @@ function view.pill(host, fullscreen)
     end
     local x, y = 0, 0
     local radius = math.min(host.theme.spacing.radius, h // 2)
-    -- While preparing, a muted track fills with solid green as the view builds.
+    -- While preparing, a muted track fills with the debrief accent.
     local function paint()
         local textWidth = host.themeBuilder.measureText(SMLSIZE, text)
         local labelX = progress and (w - textWidth) // 2 or (w - textWidth - 10) // 2 + 10
         local muted = progress ~= nil
         if ui.muted ~= muted then
-            local fillColor = muted and ui.track or host.theme.color.green
+            local fillColor = muted and ui.track or host.theme.color.debriefBg
             ui.fill:set({ color = fillColor })
             ui.bottom:set({ color = fillColor })
             ui.muted = muted
@@ -1036,7 +1037,7 @@ function view.pill(host, fullscreen)
     end
     if not ui then
         local color = host.theme.color
-        local textColor = host.theme.light and color.text or color.canvas
+        local textColor = color.debriefText
         layer:set({ x = x, y = y, w = w, h = h, scrollDir = 0 })
         -- Fullscreen-created boxes otherwise consume the widget's gestures.
         lvgl.disable(layer)
@@ -1064,22 +1065,23 @@ function view.pill(host, fullscreen)
             })
             return top, bottom
         end
-        -- One opaque muted green, so the two bar pieces cannot blend differently.
+        -- Keep the light track dark enough for white text throughout preparation.
         local rgb = host.theme.rgb
+        local mix = host.theme.light and PILL_LIGHT_TRACK_MIX or PILL_TRACK_MIX
         local muted = 0
         for _, shift in ipairs({ 16, 8, 0 }) do
-            local canvas, green = rgb.canvas >> shift & 255, rgb.green >> shift & 255
-            muted = muted * 256 + (canvas * (100 - PILL_TRACK_MIX) + green * PILL_TRACK_MIX) // 100
+            local canvas, accent = rgb.canvas >> shift & 255, rgb.debriefBg >> shift & 255
+            muted = muted * 256 + (canvas * (100 - mix) + accent * mix) // 100
         end
         ui.track = lcd.RGB(muted)
         ui.fill, ui.bottom = bar(ui.track, w)
-        ui.meter, ui.meterBottom = bar(color.green, w)
+        ui.meter, ui.meterBottom = bar(color.debriefBg, w)
         ui.meterBody = lvgl.hline(layer, {
             x = radius,
             y = h // 2,
             w = w,
             h = h,
-            color = color.green,
+            color = color.debriefBg,
         })
         ui.arrow = lvgl.triangle(layer, {
             pts = { { 0, 0 }, { 0, 0 }, { 0, 0 } },

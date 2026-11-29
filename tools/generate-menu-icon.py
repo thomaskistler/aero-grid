@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Render transparent native-size AeroGrid menu emblems for both themes.
 
-Uses macOS sips, the approved SVG, and the built-in themes' panel greens.
+Uses macOS sips and the approved SVG: teal for light themes, panel green for dark.
 """
 import re
 import struct
@@ -17,9 +17,10 @@ def asset_name(size, light=False):
     return f"aerogrid-mark-{'light-' if light else ''}{size}.png"
 
 
-def green(light=False):
-    mode = "modern-light" if light else "modern-dark"
-    palette = ROOT / "src/WIDGETS/AeroGrid/themes" / f"{mode}.yml"
+def emblem_color(light=False):
+    if light:
+        return (0x0F, 0x6B, 0x78)
+    palette = ROOT / "src/WIDGETS/AeroGrid/themes/modern-dark.yml"
     match = re.search(r"^  green: 0x([0-9A-Fa-f]{6})$", palette.read_text(), re.MULTILINE)
     if not match:
         raise ValueError(f"Missing panel green in {palette}")
@@ -76,7 +77,7 @@ def generate():
     output = ROOT / "build/native-logo"
     output.mkdir(parents=True, exist_ok=True)
     assets = ROOT / "src/WIDGETS/AeroGrid/assets"
-    colors = {light: green(light) for light in (False, True)}
+    colors = {light: emblem_color(light) for light in (False, True)}
     for size in SIZES.values():
         rendered = output / f"mark-{size}.png"
         subprocess.run(["sips", "-s", "format", "png", "-z", str(size), str(size),
