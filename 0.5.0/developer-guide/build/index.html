@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        
+        
+        <link rel="canonical" href="https://thomaskistler.github.io/aero-grid/0.5.0/developer-guide/build/">
+        <link rel="shortcut icon" href="../../img/favicon.ico">
+        <title>Check out and build - AeroGrid</title>
+  
+        <link href="../../css/bootstrap.min.css" rel="stylesheet">
+        <link href="../../css/fontawesome.min.css" rel="stylesheet">
+        <link href="../../css/brands.min.css" rel="stylesheet">
+        <link href="../../css/solid.min.css" rel="stylesheet">
+        <link href="../../css/v4-font-face.min.css" rel="stylesheet">
+        <link href="../../css/base.css" rel="stylesheet">
+        <link id="hljs-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" >
+        <link id="hljs-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github-dark.min.css" disabled>
+        <link href="../../stylesheets/aerogrid.css" rel="stylesheet">
+        <link href="../../stylesheets/versions.css" rel="stylesheet">
+  <link href="../../stylesheets/console.css" rel="stylesheet">
+
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script>hljs.highlightAll();</script>
+        <script async src="https://www.googletagmanager.com/gtag/js?id=G-RMCKML1PKS"></script>
+        <script>
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+
+          gtag('config', "G-RMCKML1PKS");
+        </script>
+   
+  <meta name="aerogrid-site-root" content="/aero-grid/">
+
+    </head>
+
+    <body>
+        <div class="navbar fixed-top navbar-expand-lg navbar-light bg-light">
+            <div class="container">
+  <a class="navbar-brand ag-brand" href="../.." aria-label="AeroGrid home">
+    <picture class="ag-logo">
+      <source media="(max-width: 450px)" srcset="../../assets/branding/aerogrid-mark.svg" width="34" height="24">
+      <img class="ag-logo-image" src="../../assets/branding/aerogrid-logo.svg" alt="AeroGrid" width="207" height="24">
+    </picture>
+    <span class="ag-brand-divider" aria-hidden="true">/</span>
+    <span class="ag-current-page">Check out and build</span>
+  </a>
+  <div class="ag-docs-version">
+  <select aria-label="Documentation version"
+          data-docs-root="/aero-grid/"
+          data-docs-version="0.5.0"
+          disabled>
+    <option value="0.5.0">v0.5.0</option>
+  </select>
+  <span class="ag-docs-version-status" role="status"></span>
+</div>
+
+                <!-- Expander button -->
+                <button type="button" class="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#navbar-collapse" aria-controls="navbar-collapse" aria-expanded="false" aria-label="Toggle navigation">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+
+                <!-- Expanded navigation -->
+                <div id="navbar-collapse" class="navbar-collapse collapse">
+  <nav class="ag-icon-rail" aria-label="Main navigation">
+    <a
+      class="ag-icon-link"
+      href="../../user-guide/installation/"
+      aria-label="Install / Upgrade"
+      title="Install / Upgrade"
+      
+    >
+      <svg class="ag-icon-logo" viewBox="0 0 450 450" aria-hidden="true">
+        <image href="../../assets/icons/install-upgrade-radio.svg" width="505" height="453" />
+      </svg>
+    </a>
+    <a
+      class="ag-icon-link"
+      href="../../user-guide/add-dashboard/"
+      aria-label="User Guide"
+      title="User Guide"
+      
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 5v16"/>
+        <path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/>
+      </svg>
+    </a>
+    <a
+      class="ag-icon-link"
+      href="../../reference-guide/"
+      aria-label="Reference Guide"
+      title="Reference Guide"
+      
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/>
+        <path d="M8 11h8"/>
+        <path d="M8 7h6"/>
+      </svg>
+    </a>
+    <a
+      class="ag-icon-link active"
+      href="./"
+      aria-label="Developer Guide"
+      title="Developer Guide"
+      aria-current="page"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m18 16 4-4-4-4"/>
+        <path d="m6 8-4 4 4 4"/>
+        <path d="m14.5 4-5 16"/>
+      </svg>
+    </a>
+  </nav>
+
+
+                    <ul class="nav navbar-nav ms-md-auto">
+  
+    <li class="nav-item">
+      <a class="nav-link ag-search-link" href="#" data-bs-toggle="modal" data-bs-target="#mkdocs_search_modal">
+        <i class="fa fa-search" aria-hidden="true"></i>
+        <span>Search docs</span>
+      </a>
+    </li>
+  
+
+  
+    <li class="nav-item">
+      <a class="nav-link ag-edit-link" href="https://github.com/thomaskistler/aero-grid" aria-label="AeroGrid repository on GitHub" title="AeroGrid repository on GitHub">
+        <i class="fa-brands fa-github" aria-hidden="true"></i>
+      </a>
+    </li>
+  
+
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="container">
+            <div class="row">
+  <div class="ag-console-layout">
+    
+    <aside class="ag-guide-sidebar" aria-label="Documentation navigation">
+      
+
+
+  
+  
+  
+
+
+<nav class="ag-guide-nav" aria-label="Developer Guide">
+  <a class="ag-guide-home" href="./">
+    <span class="ag-guide-heading">Developer Guide</span>
+  </a>
+  <div class="ag-guide-pages">
+    
+    
+  
+  <a class="ag-guide-link current" href="./" aria-current="page">Check out and build</a>
+
+    
+  
+  <a class="ag-guide-link" href="../testing/">Test and debug</a>
+
+    
+  
+  <a class="ag-guide-link" href="../simulators/">Run and test in simulators</a>
+
+    
+  
+  <a class="ag-guide-link" href="../architecture/">Repository and architecture</a>
+
+    
+  
+  <a class="ag-guide-link" href="../tools/">Project tools</a>
+
+    
+  
+  <a class="ag-guide-link" href="../videos/">Tutorial videos</a>
+
+    
+  
+  <a class="ag-guide-link" href="../contributing/">Issues, changes, and releases</a>
+
+  
+  </div>
+</nav>
+    </aside>
+    
+    <div class="ag-reading-column">
+      <article class="ag-article" role="main">
+        
+
+<h1 id="check-out-and-build">Check out and build</h1>
+<p>AeroGrid is a Lua widget, not a firmware fork. Development builds assemble a
+simulator SD card; release builds create the installable ZIP. Neither requires
+building EdgeTX or connecting a radio.</p>
+<h2 id="get-the-code">Get the code</h2>
+<pre><code class="language-sh">git clone https://github.com/thomaskistler/aero-grid.git
+cd aero-grid
+git switch -c my-change
+</code></pre>
+<p>Fork and clone your fork if you do not have write access. Run guide commands
+from the repository root.</p>
+<h2 id="prerequisites">Prerequisites</h2>
+<p>Use macOS, Linux, or WSL with Git, Make, rsync, and Python 3 with
+virtual-environment support. CI uses Python 3.11. The Makefile requires a Unix
+shell and <code>bin/</code> environment paths. Native Windows Companion can use an SD
+directory accessible from Windows.</p>
+<pre><code class="language-sh">make setup
+make test
+</code></pre>
+<p><code>make setup</code> installs pinned development dependencies into <code>build/venv/</code>.
+Make invokes that environment directly; activation is unnecessary.
+<code>make test</code> also creates it when needed.</p>
+<h3 id="install-the-validation-tools">Install the validation tools</h3>
+<p>Runtime changes also need these executables on <code>PATH</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Purpose</th>
+<th>Version</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>edgetx-luac</code> or Lua 5.3 <code>luac</code></td>
+<td>Source/test syntax checks in <code>make check</code>.</td>
+<td>EdgeTX's compiler or Lua <strong>5.3</strong>.</td>
+</tr>
+<tr>
+<td><code>lua-language-server</code></td>
+<td>Static diagnostics in <code>make lint</code>.</td>
+<td>CI uses 3.19.1.</td>
+</tr>
+<tr>
+<td><code>stylua</code></td>
+<td>Formatting and formatting checks.</td>
+<td>CI pins 2.5.2.</td>
+</tr>
+</tbody>
+</table>
+<p>For Debian/Ubuntu:</p>
+<pre><code class="language-sh">sudo apt-get install git make rsync python3 python3-venv lua5.3
+make check LUA_COMPILER=luac5.3
+</code></pre>
+<p>For macOS with Homebrew:</p>
+<pre><code class="language-sh">brew install python rsync lua@5.3
+make check LUA_COMPILER=&quot;$(brew --prefix lua@5.3)/bin/luac&quot;
+</code></pre>
+<p>Install <a href="https://github.com/LuaLS/lua-language-server/releases">LuaLS</a> and
+<a href="https://github.com/JohnnyMorganz/StyLua/releases">StyLua</a> separately.
+The VS Code Lua extension alone does not put LuaLS on Make's <code>PATH</code>.
+<code>make check</code> searches for <code>edgetx-luac</code>, <code>luac5.3</code>, then <code>luac</code>; pass
+<code>LUA_COMPILER</code> explicitly if discovery selects a different Lua version.</p>
+<h2 id="build">Build</h2>
+<pre><code class="language-sh">make build
+</code></pre>
+<p>This recreates <code>build/sdcard/</code> from <code>tests/fixtures/sdcard/</code>, overlays the widget
+source and development layouts, and removes stale bytecode. There is no
+transpilation or native compilation of AeroGrid.
+See <a href="../simulators/">Run and test in simulators</a> to use it.</p>
+<p><strong>Stop the simulator before rebuilding.</strong> A build deletes simulator-created
+state in that image. Back up experiments elsewhere, and never build onto a
+radio SD card or personal model backup.</p>
+<p>For a separate image, use <code>make build BUILD_DIR=build/experiment</code> and point
+the simulator at <code>build/experiment/sdcard/</code>. <code>BUILD_DIR</code> relocates Make-managed
+environments and output, but not the <a href="../tools/">capture tools' output</a>.</p>
+<h2 id="build-an-installable-package">Build an installable package</h2>
+<pre><code class="language-sh">make release-package
+</code></pre>
+<p>This writes <code>AeroGrid-&lt;version&gt;.zip</code> and <code>.zip.sha256</code> to <code>build/release/</code>,
+using <code>lib/package.lua</code>. The deterministic source-only package includes runtime
+code/assets, the license, and the <code>Default</code> and <code>Empty</code> layouts. Development
+fixtures and bytecode are excluded.</p>
+<p>Use the ZIP to check the actual
+<a href="../../user-guide/installation/">installation and upgrade procedure</a>.
+Packaging does not publish; see <a href="../contributing/#publish-a-release">Publish a release</a>.</p>
+<h2 id="build-and-preview-the-documentation">Build and preview the documentation</h2>
+<pre><code class="language-sh">make docs
+make docs-serve
+</code></pre>
+<p>These install pinned tools into <code>build/docs-venv/</code>, strictly build the site at
+<code>build/docs/</code>, and serve a live preview at <code>http://127.0.0.1:8000</code>.
+Stop the preview with Ctrl-C.</p>
+<p>Markdown lives in <code>docs/</code>. Add or rename pages in both <code>mkdocs.yml</code> and
+<code>docs/overrides/toc.html</code>. Site styles live in <code>docs/stylesheets/</code>; shared
+Radio Console styles are in <code>console.css</code>. Builds use checked-in screenshots
+without launching a simulator.</p>
+<h3 id="browser-installer-assets">Browser installer assets</h3>
+<p>The installer modules live in <code>docs/javascripts/</code>: <code>radio-storage.mjs</code> owns
+connections, <code>radio-installer.mjs</code> handles verified widget replacement,
+<code>radio-panel.mjs</code> drives the UI, and <code>radio-connection-help.mjs</code> provides help.</p>
+<p>Automatic installation uses mirrored published stable releases and the rolling
+<code>dev</code> release, not checkout sources. Dev is opt-in; beta/RC releases are
+excluded. Only <code>WIDGETS/AeroGrid</code> is replaced. Downloads and installed content
+are verified, but there is no backup or rollback.</p>
+<p>To preview with mirrored assets:</p>
+<pre><code class="language-sh">make docs
+python3 tools/installer_assets.py --output build/docs/installer
+python3 -m http.server 8000 --directory build/docs
+</code></pre>
+<p>Mirroring requires GitHub access; optional <code>GH_TOKEN</code> stays server-side.
+Use desktop Chrome or Edge over HTTPS or localhost. <code>make docs-serve</code> does not
+mirror assets; unmirrored releases cannot be installed automatically.
+Never direct generated output at a radio SD card.</p>
+<h2 id="command-reference">Command reference</h2>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>make help</code></td>
+<td>List supported targets.</td>
+</tr>
+<tr>
+<td><code>make setup</code></td>
+<td>Install development Python dependencies.</td>
+</tr>
+<tr>
+<td><code>make test</code></td>
+<td>Run Python runner tests and Lua behavior suites.</td>
+</tr>
+<tr>
+<td><code>make test-installer</code></td>
+<td>Run Python/Node browser-installer tests.</td>
+</tr>
+<tr>
+<td><code>make check</code></td>
+<td>Run behavior tests and Lua syntax checks.</td>
+</tr>
+<tr>
+<td><code>make lint</code></td>
+<td>Run LuaLS diagnostics.</td>
+</tr>
+<tr>
+<td><code>make format</code></td>
+<td>Rewrite source/test Lua with StyLua.</td>
+</tr>
+<tr>
+<td><code>make build</code></td>
+<td>Recreate the simulator SD image.</td>
+</tr>
+<tr>
+<td><code>make capture-setup</code> / <code>make video-setup</code></td>
+<td>Install optional image/video dependencies.</td>
+</tr>
+<tr>
+<td><code>make release-package</code></td>
+<td>Create the installation ZIP and checksum.</td>
+</tr>
+<tr>
+<td><code>make docs</code> / <code>make docs-serve</code></td>
+<td>Build / preview the website.</td>
+</tr>
+<tr>
+<td><code>make clean</code></td>
+<td>Delete the configured build directory, including environments and simulator state.</td>
+</tr>
+</tbody>
+</table>
+      </article>
+    </div>
+  </div>
+
+            </div>
+        </div>
+
+        <footer class="col-md-12">
+            <hr>
+                <p>Copyright &copy; AeroGrid contributors. GPL-2.0-only.</p>
+            <p>Documentation built with <a href="https://www.mkdocs.org/">MkDocs</a>.</p>
+        </footer>
+  
+        <script src="../../js/bootstrap.bundle.min.js"></script>
+        <script>
+            var base_url = "../..",
+                shortcuts = {"help": 191, "next": 78, "previous": 80, "search": 83};
+        </script>
+        <script src="../../js/base.js"></script>
+        <script src="../../javascripts/versions.mjs" type="module"></script>
+        <script src="../../javascripts/radio-connection-help.mjs" type="module"></script>
+        <script src="../../javascripts/radio-panel.mjs" type="module"></script>
+        <script src="../../search/main.js"></script>
+  <script src="../../javascripts/tables.js" defer></script>
+
+
+        <div class="modal" id="mkdocs_search_modal" tabindex="-1" role="dialog" aria-labelledby="searchModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="searchModalLabel">Search</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p>From here you can search these documents. Enter your search terms below.</p>
+                <form>
+                    <div class="form-group">
+                        <input type="search" class="form-control" placeholder="Search..." id="mkdocs-search-query" title="Type search term here">
+                    </div>
+                </form>
+                <div id="mkdocs-search-results" data-no-results-text="No results found"></div>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div><div class="modal" id="mkdocs_keyboard_modal" tabindex="-1" role="dialog" aria-labelledby="keyboardModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="keyboardModalLabel">Keyboard Shortcuts</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th style="width: 20%;">Keys</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="help shortcut"><kbd>?</kbd></td>
+                    <td>Open this help</td>
+                  </tr>
+                  <tr>
+                    <td class="next shortcut"><kbd>n</kbd></td>
+                    <td>Next page</td>
+                  </tr>
+                  <tr>
+                    <td class="prev shortcut"><kbd>p</kbd></td>
+                    <td>Previous page</td>
+                  </tr>
+                  <tr>
+                    <td class="search shortcut"><kbd>s</kbd></td>
+                    <td>Search</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div>
+
+    </body>
+</html>

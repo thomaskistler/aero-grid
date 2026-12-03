@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        
+        
+        <link rel="canonical" href="https://thomaskistler.github.io/aero-grid/0.5.0/panels/host-diagnostics/">
+        <link rel="shortcut icon" href="../../img/favicon.ico">
+        <title>Host diagnostics - AeroGrid</title>
+  
+        <link href="../../css/bootstrap.min.css" rel="stylesheet">
+        <link href="../../css/fontawesome.min.css" rel="stylesheet">
+        <link href="../../css/brands.min.css" rel="stylesheet">
+        <link href="../../css/solid.min.css" rel="stylesheet">
+        <link href="../../css/v4-font-face.min.css" rel="stylesheet">
+        <link href="../../css/base.css" rel="stylesheet">
+        <link id="hljs-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" >
+        <link id="hljs-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github-dark.min.css" disabled>
+        <link href="../../stylesheets/aerogrid.css" rel="stylesheet">
+        <link href="../../stylesheets/versions.css" rel="stylesheet">
+  <link href="../../stylesheets/console.css" rel="stylesheet">
+
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script>hljs.highlightAll();</script>
+        <script async src="https://www.googletagmanager.com/gtag/js?id=G-RMCKML1PKS"></script>
+        <script>
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+
+          gtag('config', "G-RMCKML1PKS");
+        </script>
+   
+  <meta name="aerogrid-site-root" content="/aero-grid/">
+
+    </head>
+
+    <body>
+        <div class="navbar fixed-top navbar-expand-lg navbar-light bg-light">
+            <div class="container">
+  <a class="navbar-brand ag-brand" href="../.." aria-label="AeroGrid home">
+    <picture class="ag-logo">
+      <source media="(max-width: 450px)" srcset="../../assets/branding/aerogrid-mark.svg" width="34" height="24">
+      <img class="ag-logo-image" src="../../assets/branding/aerogrid-logo.svg" alt="AeroGrid" width="207" height="24">
+    </picture>
+    <span class="ag-brand-divider" aria-hidden="true">/</span>
+    <span class="ag-current-page">Host diagnostics</span>
+  </a>
+  <div class="ag-docs-version">
+  <select aria-label="Documentation version"
+          data-docs-root="/aero-grid/"
+          data-docs-version="0.5.0"
+          disabled>
+    <option value="0.5.0">v0.5.0</option>
+  </select>
+  <span class="ag-docs-version-status" role="status"></span>
+</div>
+
+                <!-- Expander button -->
+                <button type="button" class="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#navbar-collapse" aria-controls="navbar-collapse" aria-expanded="false" aria-label="Toggle navigation">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+
+                <!-- Expanded navigation -->
+                <div id="navbar-collapse" class="navbar-collapse collapse">
+  <nav class="ag-icon-rail" aria-label="Main navigation">
+    <a
+      class="ag-icon-link"
+      href="../../user-guide/installation/"
+      aria-label="Install / Upgrade"
+      title="Install / Upgrade"
+      
+    >
+      <svg class="ag-icon-logo" viewBox="0 0 450 450" aria-hidden="true">
+        <image href="../../assets/icons/install-upgrade-radio.svg" width="505" height="453" />
+      </svg>
+    </a>
+    <a
+      class="ag-icon-link"
+      href="../../user-guide/add-dashboard/"
+      aria-label="User Guide"
+      title="User Guide"
+      
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 5v16"/>
+        <path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/>
+      </svg>
+    </a>
+    <a
+      class="ag-icon-link active"
+      href="../../reference-guide/"
+      aria-label="Reference Guide"
+      title="Reference Guide"
+      aria-current="page"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/>
+        <path d="M8 11h8"/>
+        <path d="M8 7h6"/>
+      </svg>
+    </a>
+    <a
+      class="ag-icon-link"
+      href="../../developer-guide/build/"
+      aria-label="Developer Guide"
+      title="Developer Guide"
+      
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m18 16 4-4-4-4"/>
+        <path d="m6 8-4 4 4 4"/>
+        <path d="m14.5 4-5 16"/>
+      </svg>
+    </a>
+  </nav>
+
+
+                    <ul class="nav navbar-nav ms-md-auto">
+  
+    <li class="nav-item">
+      <a class="nav-link ag-search-link" href="#" data-bs-toggle="modal" data-bs-target="#mkdocs_search_modal">
+        <i class="fa fa-search" aria-hidden="true"></i>
+        <span>Search docs</span>
+      </a>
+    </li>
+  
+
+  
+    <li class="nav-item">
+      <a class="nav-link ag-edit-link" href="https://github.com/thomaskistler/aero-grid" aria-label="AeroGrid repository on GitHub" title="AeroGrid repository on GitHub">
+        <i class="fa-brands fa-github" aria-hidden="true"></i>
+      </a>
+    </li>
+  
+
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="container">
+            <div class="row">
+  <div class="ag-console-layout">
+    
+    <aside class="ag-guide-sidebar" aria-label="Documentation navigation">
+      
+
+
+  
+  
+  
+
+
+<nav class="ag-guide-nav" aria-label="Reference Guide">
+  <a class="ag-guide-home" href="../../reference-guide/">
+    <span class="ag-guide-heading">Reference Guide</span>
+  </a>
+  <div class="ag-guide-pages">
+    
+    
+  
+  <a class="ag-guide-link" href="../../reference-guide/">Overview</a>
+
+    
+  
+  <a class="ag-guide-link" href="../output/">Channel output</a>
+
+    
+  
+  <a class="ag-guide-link" href="../chart/">Chart</a>
+
+    
+  
+  <a class="ag-guide-link" href="../flight-counter/">Flight counter</a>
+
+    
+  
+  <a class="ag-guide-link" href="../flight-mode/">Flight mode</a>
+
+    
+  
+  <a class="ag-guide-link" href="../flight-timer/">Flight timer</a>
+
+    
+  
+  <a class="ag-guide-link current" href="./" aria-current="page">Host diagnostics</a>
+
+    
+  
+  <a class="ag-guide-link" href="../link-status/">Link status</a>
+
+    
+  
+  <a class="ag-guide-link" href="../metric/">Metric</a>
+
+    
+  
+  <a class="ag-guide-link" href="../model-identity/">Model identity</a>
+
+    
+  
+  <a class="ag-guide-link" href="../navigation/">Navigation</a>
+
+    
+  
+  <a class="ag-guide-link" href="../rx-battery/">RX battery</a>
+
+    
+  
+  <a class="ag-guide-link" href="../state/">State</a>
+
+    
+  
+  <a class="ag-guide-link" href="../trim-panel/">Trim</a>
+
+    
+  
+  <a class="ag-guide-link" href="../tx-battery/">TX battery</a>
+
+    
+  
+  <a class="ag-guide-link" href="../../reference-guide/yaml/">YAML reference</a>
+
+  
+  </div>
+</nav>
+    </aside>
+    
+    <div class="ag-reading-column">
+      <article class="ag-article" role="main">
+        
+
+<h1 id="host-diagnostics">Host diagnostics</h1>
+<p><img alt="Host diagnostics at 2x2" src="../../assets/panels/host-diagnostics/2x2.png" /></p>
+<p>Helps investigate dashboard loading, panel failures, and missing sources.
+Reports describe the dashboard containing this panel; the shared log can
+include events from other AeroGrid dashboards.</p>
+<p>The panel needs at least 2x2 cells to fit its rows.</p>
+<h2 id="settings">Settings</h2>
+<p><img alt="Host diagnostics panel settings" src="../../assets/editor/host-diagnostics-settings.png" /></p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Label</strong></td>
+<td>section name</td>
+<td>Panel heading. Clear it to use the selected <strong>Section</strong>.</td>
+</tr>
+<tr>
+<td><strong>Section</strong></td>
+<td>identity</td>
+<td>Report to show: <strong>identity</strong>, <strong>theme</strong>, <strong>panels</strong>, <strong>sources</strong>, <strong>log</strong>, or <strong>scheduler</strong>.</td>
+</tr>
+<tr>
+<td><strong>Maximum log entries</strong></td>
+<td>64</td>
+<td>Shown for <strong>log</strong>. Retains 1–256 messages radio-wide. When several log panels exist, the largest requested limit applies.</td>
+</tr>
+<tr>
+<td><strong>Accent</strong></td>
+<td>cyan</td>
+<td>Normal panel accent. Diagnostic messages do not change it.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="behavior">Behavior</h2>
+<p>Reports refresh about twice per second and show up to twelve lines, limited
+by panel size. Enlarge the panel if rows are hidden.</p>
+<h3 id="identity">Identity</h3>
+<p>Select <strong>identity</strong> to see the AeroGrid version, selected layout and file path,
+model filename, and main-script information. <code>RUNNING main.luac</code> warns that
+compiled code is present and may be preferred over the source.</p>
+<h3 id="theme">Theme</h3>
+<p>Select <strong>theme</strong> to see the selected theme, any fallback, and related notices.</p>
+<h3 id="panels">Panels</h3>
+<p>Select <strong>panels</strong> to see panel IDs, types, sizes, and failures. Rejected and
+failed panels appear first, with their error text.</p>
+<h3 id="sources">Sources</h3>
+<p>Select <strong>sources</strong> to see requested telemetry sources and whether they bind.
+Unbound names appear first; check their spelling and the radio's Telemetry page.</p>
+<h3 id="shared-log">Shared log</h3>
+<p>Select <strong>log</strong> before reproducing a problem. A live log panel on any AeroGrid
+dashboard enables shared recording, even when hidden; editor previews do not.
+Navigation records first-arm capture outcomes and unavailable arm switches,
+without GPS coordinates.</p>
+<p>In widget fullscreen, tap the panel to read retained messages. Drag down or
+turn the wheel left for older lines; drag up or turn right for newer lines.
+The viewer freezes its contents until reopened. <strong>Close</strong> or <strong>RTN</strong> returns
+to the dashboard.</p>
+<p><strong>Maximum log entries</strong> controls retention; the largest live panel setting
+applies across dashboards. Oldest messages are dropped when full. Removing all
+log panels stops recording. Logs are not saved and are lost after restarting.
+For raw-field interpretation, see
+<a href="../../developer-guide/testing/#simulator-logs-and-caught-errors">Simulator logs and caught errors</a>.</p>
+<h3 id="scheduler">Scheduler</h3>
+<p><img alt="Host diagnostics scheduler view at 2x2" src="../../assets/panels/host-diagnostics/scheduler-2x2.png" /></p>
+<p>Select <strong>scheduler</strong> to see two lines, with one point added each second at most:
+the cyan line is the percentage of scheduler slots used out of the slots a
+callback may run, and the
+orange line is the percentage of due requests still deferred when the callback
+ends because no slots were left.</p>
+<p>The cursor marks the newest point and wraps to the left when full.
+Resizing clears the graph. The view measures this widget's accounted work,
+<strong>not actual CPU usage</strong>. Measurement continues on hidden screens but is not
+enabled by editor previews.</p>
+<h2 id="states">States</h2>
+<table>
+<thead>
+<tr>
+<th>Condition</th>
+<th>Presentation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Report available</td>
+<td>Diagnostic lines with the normal <strong>Accent</strong>; no alarm badge.</td>
+</tr>
+<tr>
+<td>Main script cannot be inspected</td>
+<td><code>main.lua unreadable</code> alongside the package version; other identity lines still appear.</td>
+</tr>
+<tr>
+<td>Compiled main script present</td>
+<td><code>RUNNING main.luac</code> near the top of the identity report.</td>
+</tr>
+<tr>
+<td>Panels rejected or failed</td>
+<td>Failure count and <code>REJECTED</code> or <code>FAILED</code> lines before healthy panels; normal panel colors remain.</td>
+</tr>
+<tr>
+<td>Sources cannot bind</td>
+<td>Unbound count and source names marked <code>UNBOUND</code> before bound sources.</td>
+</tr>
+<tr>
+<td>No theme, panels, telemetry service, or subscriptions</td>
+<td><code>no theme</code>, <code>no panels</code>, <code>no telemetry service</code>, or <code>no sources subscribed</code> in the corresponding report.</td>
+</tr>
+<tr>
+<td>Host unavailable or section unrecognized</td>
+<td><code>no host</code> or <code>no section</code> followed by the requested section.</td>
+</tr>
+<tr>
+<td>Report raises an error</td>
+<td><code>report failed:</code> followed by the error text.</td>
+</tr>
+<tr>
+<td>Report exceeds available space</td>
+<td>Trailing lines are hidden; no warning badge is added.</td>
+</tr>
+<tr>
+<td>Log exceeds available space</td>
+<td>Newest messages remain visible; fullscreen viewer reveals retained history.</td>
+</tr>
+<tr>
+<td>Empty log</td>
+<td><code>No messages recorded</code>; enable the log before reproducing the event.</td>
+</tr>
+</tbody>
+</table>
+      </article>
+    </div>
+  </div>
+
+            </div>
+        </div>
+
+        <footer class="col-md-12">
+            <hr>
+                <p>Copyright &copy; AeroGrid contributors. GPL-2.0-only.</p>
+            <p>Documentation built with <a href="https://www.mkdocs.org/">MkDocs</a>.</p>
+        </footer>
+  
+        <script src="../../js/bootstrap.bundle.min.js"></script>
+        <script>
+            var base_url = "../..",
+                shortcuts = {"help": 191, "next": 78, "previous": 80, "search": 83};
+        </script>
+        <script src="../../js/base.js"></script>
+        <script src="../../javascripts/versions.mjs" type="module"></script>
+        <script src="../../javascripts/radio-connection-help.mjs" type="module"></script>
+        <script src="../../javascripts/radio-panel.mjs" type="module"></script>
+        <script src="../../search/main.js"></script>
+  <script src="../../javascripts/tables.js" defer></script>
+
+
+        <div class="modal" id="mkdocs_search_modal" tabindex="-1" role="dialog" aria-labelledby="searchModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="searchModalLabel">Search</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p>From here you can search these documents. Enter your search terms below.</p>
+                <form>
+                    <div class="form-group">
+                        <input type="search" class="form-control" placeholder="Search..." id="mkdocs-search-query" title="Type search term here">
+                    </div>
+                </form>
+                <div id="mkdocs-search-results" data-no-results-text="No results found"></div>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div><div class="modal" id="mkdocs_keyboard_modal" tabindex="-1" role="dialog" aria-labelledby="keyboardModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="keyboardModalLabel">Keyboard Shortcuts</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th style="width: 20%;">Keys</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="help shortcut"><kbd>?</kbd></td>
+                    <td>Open this help</td>
+                  </tr>
+                  <tr>
+                    <td class="next shortcut"><kbd>n</kbd></td>
+                    <td>Next page</td>
+                  </tr>
+                  <tr>
+                    <td class="prev shortcut"><kbd>p</kbd></td>
+                    <td>Previous page</td>
+                  </tr>
+                  <tr>
+                    <td class="search shortcut"><kbd>s</kbd></td>
+                    <td>Search</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div>
+
+    </body>
+</html>

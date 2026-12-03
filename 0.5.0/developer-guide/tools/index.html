@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        
+        
+        <link rel="canonical" href="https://thomaskistler.github.io/aero-grid/0.5.0/developer-guide/tools/">
+        <link rel="shortcut icon" href="../../img/favicon.ico">
+        <title>Project tools - AeroGrid</title>
+  
+        <link href="../../css/bootstrap.min.css" rel="stylesheet">
+        <link href="../../css/fontawesome.min.css" rel="stylesheet">
+        <link href="../../css/brands.min.css" rel="stylesheet">
+        <link href="../../css/solid.min.css" rel="stylesheet">
+        <link href="../../css/v4-font-face.min.css" rel="stylesheet">
+        <link href="../../css/base.css" rel="stylesheet">
+        <link id="hljs-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" >
+        <link id="hljs-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github-dark.min.css" disabled>
+        <link href="../../stylesheets/aerogrid.css" rel="stylesheet">
+        <link href="../../stylesheets/versions.css" rel="stylesheet">
+  <link href="../../stylesheets/console.css" rel="stylesheet">
+
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script>hljs.highlightAll();</script>
+        <script async src="https://www.googletagmanager.com/gtag/js?id=G-RMCKML1PKS"></script>
+        <script>
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+
+          gtag('config', "G-RMCKML1PKS");
+        </script>
+   
+  <meta name="aerogrid-site-root" content="/aero-grid/">
+
+    </head>
+
+    <body>
+        <div class="navbar fixed-top navbar-expand-lg navbar-light bg-light">
+            <div class="container">
+  <a class="navbar-brand ag-brand" href="../.." aria-label="AeroGrid home">
+    <picture class="ag-logo">
+      <source media="(max-width: 450px)" srcset="../../assets/branding/aerogrid-mark.svg" width="34" height="24">
+      <img class="ag-logo-image" src="../../assets/branding/aerogrid-logo.svg" alt="AeroGrid" width="207" height="24">
+    </picture>
+    <span class="ag-brand-divider" aria-hidden="true">/</span>
+    <span class="ag-current-page">Project tools</span>
+  </a>
+  <div class="ag-docs-version">
+  <select aria-label="Documentation version"
+          data-docs-root="/aero-grid/"
+          data-docs-version="0.5.0"
+          disabled>
+    <option value="0.5.0">v0.5.0</option>
+  </select>
+  <span class="ag-docs-version-status" role="status"></span>
+</div>
+
+                <!-- Expander button -->
+                <button type="button" class="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#navbar-collapse" aria-controls="navbar-collapse" aria-expanded="false" aria-label="Toggle navigation">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+
+                <!-- Expanded navigation -->
+                <div id="navbar-collapse" class="navbar-collapse collapse">
+  <nav class="ag-icon-rail" aria-label="Main navigation">
+    <a
+      class="ag-icon-link"
+      href="../../user-guide/installation/"
+      aria-label="Install / Upgrade"
+      title="Install / Upgrade"
+      
+    >
+      <svg class="ag-icon-logo" viewBox="0 0 450 450" aria-hidden="true">
+        <image href="../../assets/icons/install-upgrade-radio.svg" width="505" height="453" />
+      </svg>
+    </a>
+    <a
+      class="ag-icon-link"
+      href="../../user-guide/add-dashboard/"
+      aria-label="User Guide"
+      title="User Guide"
+      
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 5v16"/>
+        <path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/>
+      </svg>
+    </a>
+    <a
+      class="ag-icon-link"
+      href="../../reference-guide/"
+      aria-label="Reference Guide"
+      title="Reference Guide"
+      
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/>
+        <path d="M8 11h8"/>
+        <path d="M8 7h6"/>
+      </svg>
+    </a>
+    <a
+      class="ag-icon-link active"
+      href="../build/"
+      aria-label="Developer Guide"
+      title="Developer Guide"
+      aria-current="page"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m18 16 4-4-4-4"/>
+        <path d="m6 8-4 4 4 4"/>
+        <path d="m14.5 4-5 16"/>
+      </svg>
+    </a>
+  </nav>
+
+
+                    <ul class="nav navbar-nav ms-md-auto">
+  
+    <li class="nav-item">
+      <a class="nav-link ag-search-link" href="#" data-bs-toggle="modal" data-bs-target="#mkdocs_search_modal">
+        <i class="fa fa-search" aria-hidden="true"></i>
+        <span>Search docs</span>
+      </a>
+    </li>
+  
+
+  
+    <li class="nav-item">
+      <a class="nav-link ag-edit-link" href="https://github.com/thomaskistler/aero-grid" aria-label="AeroGrid repository on GitHub" title="AeroGrid repository on GitHub">
+        <i class="fa-brands fa-github" aria-hidden="true"></i>
+      </a>
+    </li>
+  
+
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="container">
+            <div class="row">
+  <div class="ag-console-layout">
+    
+    <aside class="ag-guide-sidebar" aria-label="Documentation navigation">
+      
+
+
+  
+  
+  
+
+
+<nav class="ag-guide-nav" aria-label="Developer Guide">
+  <a class="ag-guide-home" href="../build/">
+    <span class="ag-guide-heading">Developer Guide</span>
+  </a>
+  <div class="ag-guide-pages">
+    
+    
+  
+  <a class="ag-guide-link" href="../build/">Check out and build</a>
+
+    
+  
+  <a class="ag-guide-link" href="../testing/">Test and debug</a>
+
+    
+  
+  <a class="ag-guide-link" href="../simulators/">Run and test in simulators</a>
+
+    
+  
+  <a class="ag-guide-link" href="../architecture/">Repository and architecture</a>
+
+    
+  
+  <a class="ag-guide-link current" href="./" aria-current="page">Project tools</a>
+
+    
+  
+  <a class="ag-guide-link" href="../videos/">Tutorial videos</a>
+
+    
+  
+  <a class="ag-guide-link" href="../contributing/">Issues, changes, and releases</a>
+
+  
+  </div>
+</nav>
+    </aside>
+    
+    <div class="ag-reading-column">
+      <article class="ag-article" role="main">
+        
+
+<h1 id="project-tools">Project tools</h1>
+<p>Native capture tools create documentation images from Companion's TX16S
+simulator library. They use isolated widget/SD copies, not <code>src/</code> or the active
+development image. Outputs stay in ignored <code>build/</code> directories until reviewed.
+For recordings and narration, see <a href="../videos/">Tutorial videos</a>.</p>
+<h2 id="capture-documentation-images-with-native-firmware">Capture documentation images with native firmware</h2>
+<p>Requirements: <strong>macOS</strong>, EdgeTX Companion 2.12, and Xcode command-line tools
+(<code>clang++</code>, <code>lipo</code>). The simulator library must be single-architecture;
+Intel firmware on Apple Silicon needs Rosetta. The default application is
+<code>/Applications/EdgeTX Companion 2.12.app</code>; override it with
+<code>--companion "/path/to/Companion.app"</code>. These tools do not run in CI.</p>
+<h3 id="panel-screenshots">Panel screenshots</h3>
+<pre><code class="language-sh">make capture-setup
+build/capture-venv/bin/python tools/capture-panels.py --panel trim-panel
+build/capture-venv/bin/python tools/capture-panels.py --all
+</code></pre>
+<p>Select one of <code>--panel &lt;type&gt;</code>, <code>--recipe &lt;path&gt;</code>, or <code>--all</code>.
+The setup target installs pinned PyYAML. Bundled recipes cover user-facing
+panels and Host diagnostics.</p>
+<p>Outputs go to <code>build/doc-capture/&lt;panel&gt;/</code>: gallery crops, <code>full-frame.png</code>,
+<code>frame.rgb565</code>, <code>recipe.yaml</code>, <code>provenance.json</code>, <code>sdcard/</code>, and <code>simulator.log</code>.
+Regeneration replaces that panel's output. <code>--all</code> runs sequentially; failure
+keeps diagnostics and any completed panels, but never publishes assets.</p>
+<p>Defaults are 480 x 272, Modern Dark, App mode, unscaled crops, and a 10-pixel
+border. Recipes control samples and readiness checks. Synthetic inputs pass
+through real services/panels; the images show firmware rendering, not receiver
+telemetry validation.</p>
+<h3 id="change-a-capture-recipe">Change a capture recipe</h3>
+<p>Copy a recipe from <code>tools/capture-recipes/</code> and run it explicitly:</p>
+<pre><code class="language-sh">build/capture-venv/bin/python tools/capture-panels.py --recipe /path/to/example.yaml
+</code></pre>
+<p>Recipes specify <code>panel</code>, <code>theme</code>, <code>border</code>, named <code>panels</code> placements/config,
+and <code>sample</code>. Placements are zero-based in the 4 x 4 grid, cannot overlap, and
+have row spans of 1 or 2. Span-shaped image names must match their dimensions.
+Use bundled recipes for supported sample fields, sensor units, and precision;
+every configured source needs a sample.</p>
+<p><code>tools/capture_recipes.py</code> owns validation, model setup, input adapters, and
+readiness. <code>capture-panels.py</code> prepares, captures, crops, and records provenance.
+Add adapters here, not capture-specific behavior in production modules.</p>
+<p>Variants under <code>tools/capture-recipes/variants/</code> require <code>--recipe</code>.
+The Host diagnostics scheduler variant accepts uncropped <code>companions</code> panels;
+publish its crop/provenance as <code>scheduler-2x2.png</code> and
+<code>scheduler-provenance.json</code>.</p>
+<p>Disclose capture-only presentation changes, notably
+<code>brighten_supporting_text: true</code> and the timer's <code>hide_bottom_bar: true</code>.
+Production <code>config.visual: none</code> is not a capture override.
+Model-image paths are recipe-relative and need firmware-safe PNG names;
+verify redistribution rights before publishing.</p>
+<p>Capture hooks patch only isolated copies: synthetic panel inputs enter through
+<code>dashboard_loader.lua</code>, editor activation uses
+<code>context.editorController.openEditor</code>, and readiness wraps the refresh export.
+Keep those hooks aligned with runtime boundaries.
+Run <a href="../testing/#python-tooling-tests">capture tests</a> and inspect frames/provenance.</p>
+<h3 id="editor-and-setup-screenshots">Editor and setup screenshots</h3>
+<pre><code class="language-sh">build/capture-venv/bin/python tools/capture-editor.py --scene select-layout
+build/capture-venv/bin/python tools/capture-editor.py --scene chart-settings
+build/capture-venv/bin/python tools/capture-editor.py --scene navigation-location
+</code></pre>
+<p>Use <code>--help</code> for scene names. Omitting <code>--scene</code> captures the default editor/setup
+set; dashboard, theme, and model-menu scenes are opt-in. Panel drawers use the
+capture recipes and need <code>make capture-setup</code>. Inputs use native touch/key
+actions or production editor commands in the isolated copy.</p>
+<p>Each scene writes its PNG, SD card, framebuffer, and log under
+<code>build/editor-capture/&lt;scene&gt;/</code>. Selected directories are replaced; the root
+<code>provenance.json</code> describes only that invocation.</p>
+<p>Tall settings drawers are stitched from captures with leading rows hidden in
+the isolated copy, not scrolled screenshots. The tool removes the scrollbar;
+review the resulting image before publication. <code>navigation-location</code> captures
+the location overlay and its frozen QR code.</p>
+<h3 id="full-dashboard-screenshot">Full dashboard screenshot</h3>
+<pre><code class="language-sh">build/capture-venv/bin/python tools/capture-editor.py --scene dashboard
+</code></pre>
+<p>This captures the full display with <strong>Default</strong> and <strong>Modern Dark</strong>, without
+color/presentation overrides or an open editor. It uses fixture model data and
+synthetic telemetry through real services. Readiness checks cover all seven
+panels and their primary readings. Outputs are under
+<code>build/editor-capture/dashboard/</code>, with inputs/hashes in the root provenance.</p>
+<p>Theme samples use <code>--scene theme-modern-dark</code>, <code>theme-modern-light</code>, or
+<code>theme-custom</code>; panel recipes also accept <code>theme: modern-light</code>.</p>
+<p>Flight debrief scenes are <code>debrief-settings</code>, <code>debrief-tile</code>, <code>debrief-ready</code>,
+and <code>debrief-view</code>. The last two fly a scripted flight of about 45 seconds
+through real services, so each takes over a minute.</p>
+<h3 id="publish-reviewed-images">Publish reviewed images</h3>
+<p>Review the full frame, crops, sample disclosures, and provenance, then copy
+only intended PNGs and matching provenance:</p>
+<table>
+<thead>
+<tr>
+<th>Asset</th>
+<th>Destination</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Panel galleries</td>
+<td><code>docs/assets/panels/&lt;panel&gt;/</code></td>
+</tr>
+<tr>
+<td>Editor/setup captures</td>
+<td><code>docs/assets/editor/</code></td>
+</tr>
+<tr>
+<td>Full dashboard shared by README/home</td>
+<td><code>docs/assets/dashboard/</code></td>
+</tr>
+<tr>
+<td>Theme samples</td>
+<td><code>docs/assets/theme/</code></td>
+</tr>
+</tbody>
+</table>
+<p>Keep captions consistent with synthetic inputs and overrides. Do not use
+single-scene provenance to describe unrelated captures. Leave SD cards, logs,
+raw frames, and incidental images in <code>build/</code>. Run <code>make docs</code> after publishing.</p>
+<h2 id="package-a-release-deterministically">Package a release deterministically</h2>
+<p>See <a href="../build/#build-an-installable-package">Build an installable package</a> for
+the command and contents. <code>tools/package-release.py</code> enforces explicit runtime
+allowlists, required layouts/assets, and symlink rejection.
+Use <code>--version-only</code> to print the version or <code>--output &lt;directory&gt;</code> to relocate
+the ZIP/checksum. Run the
+<a href="../testing/#python-tooling-tests">packaging tests</a> when changing it.</p>
+      </article>
+    </div>
+  </div>
+
+            </div>
+        </div>
+
+        <footer class="col-md-12">
+            <hr>
+                <p>Copyright &copy; AeroGrid contributors. GPL-2.0-only.</p>
+            <p>Documentation built with <a href="https://www.mkdocs.org/">MkDocs</a>.</p>
+        </footer>
+  
+        <script src="../../js/bootstrap.bundle.min.js"></script>
+        <script>
+            var base_url = "../..",
+                shortcuts = {"help": 191, "next": 78, "previous": 80, "search": 83};
+        </script>
+        <script src="../../js/base.js"></script>
+        <script src="../../javascripts/versions.mjs" type="module"></script>
+        <script src="../../javascripts/radio-connection-help.mjs" type="module"></script>
+        <script src="../../javascripts/radio-panel.mjs" type="module"></script>
+        <script src="../../search/main.js"></script>
+  <script src="../../javascripts/tables.js" defer></script>
+
+
+        <div class="modal" id="mkdocs_search_modal" tabindex="-1" role="dialog" aria-labelledby="searchModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="searchModalLabel">Search</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p>From here you can search these documents. Enter your search terms below.</p>
+                <form>
+                    <div class="form-group">
+                        <input type="search" class="form-control" placeholder="Search..." id="mkdocs-search-query" title="Type search term here">
+                    </div>
+                </form>
+                <div id="mkdocs-search-results" data-no-results-text="No results found"></div>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div><div class="modal" id="mkdocs_keyboard_modal" tabindex="-1" role="dialog" aria-labelledby="keyboardModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="keyboardModalLabel">Keyboard Shortcuts</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th style="width: 20%;">Keys</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="help shortcut"><kbd>?</kbd></td>
+                    <td>Open this help</td>
+                  </tr>
+                  <tr>
+                    <td class="next shortcut"><kbd>n</kbd></td>
+                    <td>Next page</td>
+                  </tr>
+                  <tr>
+                    <td class="prev shortcut"><kbd>p</kbd></td>
+                    <td>Previous page</td>
+                  </tr>
+                  <tr>
+                    <td class="search shortcut"><kbd>s</kbd></td>
+                    <td>Search</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div>
+
+    </body>
+</html>
