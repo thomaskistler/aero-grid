@@ -341,6 +341,9 @@ if (panel) {
     confirmation = null;
     operationFinished = false;
     busy = true;
+    const title = element("confirm-title");
+    title.textContent = downgrade ? `Downgrading AeroGrid to v${shownVersion(version)}`
+      : `Installing AeroGrid v${shownVersion(version)}`;
     const permission = radioStorage.requestWritePermission();
     progress.hidden = false;
     progress.value = 0;
@@ -348,7 +351,9 @@ if (panel) {
     let replacing = false;
     const report = (text, count, total) => {
       message(text);
-      progress.value = total ? count / total : 0;
+      // Without a value, the bar animates instead of showing a fraction.
+      if (count === null) progress.removeAttribute("value");
+      else progress.value = total ? count / total : 0;
     };
     try {
       await permission;
@@ -371,9 +376,12 @@ if (panel) {
         await inspect();
       });
       progress.value = 1;
+      title.textContent = `AeroGrid v${shownVersion(version)} installed`;
       message(`Done. AeroGrid v${shownVersion(version)} installed successfully. Disconnect Radio, safely eject the drive through your operating system, then unplug the USB data cable.`, false, true);
     } catch (error) {
       if (replacing) incomplete = true;
+      title.textContent = "Installation failed";
+      if (!progress.hasAttribute("value")) progress.value = 0;
       console.error("[AeroGrid installer] Installation failed.", error, error.cause?.differences);
       message(`${error.message}${replacing ? "" : " No radio files were changed."}`, true);
     } finally {
