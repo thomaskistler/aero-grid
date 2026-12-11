@@ -119,8 +119,10 @@ connections, `radio-installer.mjs` handles verified widget replacement,
 
 Automatic installation uses mirrored published stable releases and the rolling
 `dev` release, not checkout sources. Dev is opt-in; beta/RC releases are
-excluded. Only `WIDGETS/AeroGrid` is replaced. Downloads and installed content
-are verified, but there is no backup or rollback.
+excluded. Each release is mirrored as its ZIP plus a file manifest; the
+installer downloads the ZIP once, retrying network failures, and unpacks it in
+the browser. Only `WIDGETS/AeroGrid` is replaced. Downloads and installed
+content are verified, but there is no backup or rollback.
 
 To preview with mirrored assets:
 

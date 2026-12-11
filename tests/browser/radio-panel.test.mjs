@@ -16,6 +16,7 @@ async function panel({ gtag, allowInstallation = false, downloadError, writeErro
   docsURL = "https://thomaskistler.github.io/aero-grid/main/user-guide/installation/" } = {}) {
   class HTMLInputElement {}
   const elements = new Map();
+  const writingTitles = [];
   const document = { hidden: false, activeElement: null };
   function element(name) {
     if (elements.has(name)) return elements.get(name);
@@ -80,7 +81,7 @@ async function panel({ gtag, allowInstallation = false, downloadError, writeErro
   vm.runInNewContext(source, {
     document, window: { isSecureContext: true, showDirectoryPicker() {}, addEventListener() {}, gtag },
     radioStorage, actionFor, ContentMismatchError, isDeveloperVersion, compareVersions, radioCompatibility, radioHardware, HTMLInputElement,
-    structuredClone, URL, console, queueMicrotask, location: { href: docsURL },
+    structuredClone, URL, console, queueMicrotask, DecompressionStream, location: { href: docsURL },
     loadCatalog: async (base) => {
       requestedBases.push(base.href);
       return { latest: "1.0.0", releases: [{ version: "1.0.0", available: true, name: "Test release" }, ...extraReleases] };
@@ -94,6 +95,7 @@ async function panel({ gtag, allowInstallation = false, downloadError, writeErro
       return { version: manifest.version, files: [] };
     },
     replaceWidget: async (_root, prepared) => {
+      writingTitles.push(element("confirm-title").textContent);
       if (writeError) throw writeError;
       details.widget.version = prepared.version;
     },
@@ -108,7 +110,7 @@ async function panel({ gtag, allowInstallation = false, downloadError, writeErro
     assert.equal(element("confirm").hidden, false);
   }
   return {
-    element, document, radioStorage, poll, requestedBases,
+    element, document, radioStorage, poll, requestedBases, writingTitles,
     change(update) { details = update(structuredClone(details)); },
     loseAccess(name) { failure = new DOMException("Drive unavailable", name); },
   };
@@ -304,6 +306,21 @@ test("installation succeeds when analytics is unavailable", async () => {
   const ui = await panel({ allowInstallation: true });
   await ui.element("confirm-start").dispatch("click");
   assert.match(ui.element("operation-status").textContent, /installed successfully/);
+});
+
+test("dialog title follows the installation from confirmation to result", async () => {
+  const ui = await panel({ allowInstallation: true });
+  assert.equal(ui.element("confirm-title").textContent, "Confirm installation");
+  await ui.element("confirm-start").dispatch("click");
+  assert.deepEqual(ui.writingTitles, ["Installing AeroGrid v1.0.0"]);
+  assert.equal(ui.element("confirm-title").textContent, "AeroGrid v1.0.0 installed");
+  const failed = await panel({ allowInstallation: true, writeError: new Error("Radio disconnected") });
+  await failed.element("confirm-start").dispatch("click");
+  assert.equal(failed.element("confirm-title").textContent, "Installation failed");
+  const downgrade = await panel({ allowInstallation: true, installedVersion: "2.0.0" });
+  assert.equal(downgrade.element("confirm-title").textContent, "Confirm downgrade");
+  await downgrade.element("confirm-start").dispatch("click");
+  assert.deepEqual(downgrade.writingTitles, ["Downgrading AeroGrid to v1.0.0"]);
 });
 
 for (const changed of ["radio", "widget"]) {
