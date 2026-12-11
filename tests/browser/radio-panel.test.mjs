@@ -80,7 +80,7 @@ async function panel({ gtag, allowInstallation = false, downloadError, writeErro
   vm.runInNewContext(source, {
     document, window: { isSecureContext: true, showDirectoryPicker() {}, addEventListener() {}, gtag },
     radioStorage, actionFor, ContentMismatchError, isDeveloperVersion, compareVersions, radioCompatibility, radioHardware, HTMLInputElement,
-    structuredClone, URL, console, queueMicrotask, location: { href: docsURL },
+    structuredClone, URL, console, queueMicrotask, DecompressionStream, location: { href: docsURL },
     loadCatalog: async (base) => {
       requestedBases.push(base.href);
       return { latest: "1.0.0", releases: [{ version: "1.0.0", available: true, name: "Test release" }, ...extraReleases] };

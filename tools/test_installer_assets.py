@@ -237,6 +237,20 @@ class InstallerAssetsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 installer.unpack("1.2.3", data, checksum(data))
 
+    def test_rejects_entries_the_browser_cannot_unpack(self):
+        bzip2 = io.BytesIO()
+        with zipfile.ZipFile(bzip2, "w", zipfile.ZIP_BZIP2) as bundle:
+            bundle.writestr(installer.PREFIX + "main.lua", b"return {}")
+        zip64 = io.BytesIO()
+        with zipfile.ZipFile(zip64, "w") as bundle:
+            entry = zipfile.ZipInfo(installer.PREFIX + "main.lua")
+            entry.extra = b"\x01\x00\x08\x00" + bytes(8)
+            bundle.writestr(entry, b"return {}")
+        for name, output in [("bzip2", bzip2), ("zip64", zip64)]:
+            data = output.getvalue()
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "Unsupported"):
+                installer.unpack("1.2.3", data, checksum(data))
+
 
 if __name__ == "__main__":
     unittest.main()

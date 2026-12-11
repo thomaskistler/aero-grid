@@ -91,8 +91,8 @@ export function validateManifest(manifest) {
 
 class TransientError extends Error {}
 
-/** Delays before each retry of a failed download; tests may shorten them. */
-export const retryDelays = [1000, 3000];
+/** Retry delays and the no-data timeout for downloads; tests may shorten them. */
+export const downloadPolicy = { retryDelays: [1000, 3000], stallMs: 30000 };
 
 async function readStream(stream, limit, tooLarge, onChunk = () => {}) {
   const reader = stream.getReader();
@@ -119,13 +119,18 @@ async function readStream(stream, limit, tooLarge, onChunk = () => {}) {
   return bytes;
 }
 
-async function fetchOnce(url, limit, fetcher, timeoutMs, onProgress) {
+async function fetchOnce(url, limit, fetcher, onProgress) {
   const controller = new AbortController();
-  let timedOut = false;
-  const timeout = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
+  let stalled = false;
+  let timer;
+  const watch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      controller.abort();
+    }, downloadPolicy.stallMs);
+  };
+  watch();
   try {
     const response = await fetcher(url, { signal: controller.signal, cache: "no-store", credentials: "omit" });
     if ([502, 503, 504].includes(response.status)) throw new TransientError(`HTTP ${response.status} loading ${url}.`);
@@ -133,29 +138,37 @@ async function fetchOnce(url, limit, fetcher, timeoutMs, onProgress) {
     const length = Number(response.headers.get("content-length")) || 0;
     if (length > limit) throw new Error(`Download is too large: ${url}.`);
     if (!response.body) throw new Error(`Empty download: ${url}.`);
-    return await readStream(response.body, limit, `Download is too large: ${url}.`, (size) => onProgress(size, length));
+    return await readStream(response.body, limit, `Download is too large: ${url}.`, (size) => {
+      watch();
+      onProgress(size, length);
+    });
   } catch (error) {
-    if (timedOut) throw new TransientError(`Timed out loading ${url}.`, { cause: error });
+    if (stalled) throw new TransientError(`Download stalled: ${url}.`, { cause: error });
     // fetch() and body reads report connection failures as TypeError.
     if (error instanceof TypeError) throw new TransientError(`Network error loading ${url}: ${error.message}.`, { cause: error });
     throw error;
   } finally {
-    clearTimeout(timeout);
+    clearTimeout(timer);
   }
 }
 
-/** Retries network failures, timeouts and gateway errors; onProgress receives (received, total or 0). */
-async function fetchBytes(url, limit, fetcher, { timeoutMs = 30000, onProgress = () => {} } = {}) {
+/**
+ * Retries network failures, stalls and gateway errors. onProgress receives (received, total or 0);
+ * onRetry receives (retry, retries) before each retry.
+ */
+async function fetchBytes(url, limit, fetcher, { onProgress = () => {}, onRetry = () => {} } = {}) {
+  const delays = downloadPolicy.retryDelays;
   for (let attempt = 0; ; attempt++) {
     try {
-      return await fetchOnce(url, limit, fetcher, timeoutMs, onProgress);
+      return await fetchOnce(url, limit, fetcher, onProgress);
     } catch (error) {
       if (!(error instanceof TransientError)) throw error;
-      if (attempt >= retryDelays.length) {
+      if (attempt >= delays.length) {
         throw new Error(`${error.message} Check your internet connection and try again.`, { cause: error.cause });
       }
       console.warn("[AeroGrid installer] Retrying download.", url, error);
-      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+      onRetry(attempt + 1, delays.length);
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
     }
   }
 }
@@ -317,9 +330,19 @@ export async function preparePackage(manifest, base, progress, fetcher = globalT
   const name = `AeroGrid-${folder}.zip`;
   const label = `Downloading ${name}`;
   progress(label, 0, 0);
-  const archive = await fetchBytes(new URL(`releases/${folder}/${name}`, base), MAX_ARCHIVE, fetcher, {
-    timeoutMs: 120000, onProgress: (received, total) => progress(label, received, total),
-  });
+  let archive;
+  try {
+    archive = await fetchBytes(new URL(`releases/${folder}/${name}`, base), MAX_ARCHIVE, fetcher, {
+      onProgress: (received, total) => progress(label, received, total),
+      onRetry: (retry, retries) => progress(`Connection problem; retrying download (${retry} of ${retries})`, 0, 0),
+    });
+  } catch (error) {
+    // The site was likely updated after this page loaded.
+    if (error instanceof HttpError && error.status === 404) {
+      throw new Error(`${name} is not available. Reload this page and try again.`, { cause: error });
+    }
+    throw error;
+  }
   if (await sha256(archive) !== pinned.archiveSha256) throw new Error(`Download content verification failed: ${name}.`);
   const entries = zipEntries(archive);
   const files = [];

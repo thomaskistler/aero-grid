@@ -20,7 +20,16 @@ if (panel) {
   const operationStatus = element("operation-status");
   const confirmClose = element("confirm-close");
   const releaseDialog = element("release-dialog");
-  const supported = window.isSecureContext && typeof window.showDirectoryPicker === "function";
+  const picker = window.isSecureContext && typeof window.showDirectoryPicker === "function";
+  // Release ZIPs are unpacked in the browser (Chrome and Edge 103+).
+  const unpacks = (() => {
+    try {
+      return !!new DecompressionStream("deflate-raw");
+    } catch {
+      return false;
+    }
+  })();
+  const supported = picker && unpacks;
   const developerWarning = "DEVELOPER BUILD: changes may not be fully tested and may be unstable. Use at your own risk.";
   let manifest = null;
   let latestManifest = null;
@@ -419,8 +428,10 @@ if (panel) {
   }, 5000);
 
   render();
-  if (!supported) {
+  if (!picker) {
     message("USB installation requires desktop Chrome or Edge over HTTPS (or localhost). Safari and Opera are not supported. Use the manual ZIP instructions below.");
+  } else if (!unpacks) {
+    message("USB installation requires a newer version of Chrome or Edge. Update your browser or use the manual ZIP instructions below.");
   }
   if (supported) {
     checking = true;

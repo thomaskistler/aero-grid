@@ -59,6 +59,17 @@ def release_assets(release):
     return version, urls
 
 
+def has_zip64(extra):
+    offset = 0
+    while offset + 4 <= len(extra):
+        header = int.from_bytes(extra[offset:offset + 2], "little")
+        size = int.from_bytes(extra[offset + 2:offset + 4], "little")
+        if header == 0x0001:
+            return True
+        offset += 4 + size
+    return False
+
+
 def unpack(version, archive, checksum):
     archive_version = "dev" if DEVELOPER_VERSION.fullmatch(version) else version
     match = re.fullmatch(
@@ -67,6 +78,8 @@ def unpack(version, archive, checksum):
     digest = hashlib.sha256(archive).hexdigest()
     if not match or match[1].lower() != digest:
         raise ValueError("Release ZIP checksum mismatch")
+    if len(archive) > MAX_DOWNLOAD:
+        raise ValueError("Release ZIP exceeds size limit")
     files = {}
     seen = set()
     directories = {}
@@ -85,6 +98,10 @@ def unpack(version, archive, checksum):
                     or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
                     or entry.flag_bits & 1 or entry.file_size > MAX_FILE):
                 raise ValueError(f"Unsafe archive entry: {name}")
+            # The browser installer unpacks only stored or deflated, non-ZIP64 entries.
+            if (entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                    or has_zip64(entry.extra)):
+                raise ValueError(f"Unsupported archive entry format: {name}")
             seen.add(name.casefold())
             for index in range(1, len(parts)):
                 directory = "/".join(parts[:index])

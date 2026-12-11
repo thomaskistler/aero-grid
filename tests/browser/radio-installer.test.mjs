@@ -8,7 +8,7 @@ import {
 } from "../../docs/javascripts/radio-storage.mjs";
 import {
   actionFor, ContentMismatchError, isDeveloperVersion, loadCatalog, loadRelease, preparePackage,
-  replaceWidget, retryDelays, sha256, validateManifest, verifyInstalled,
+  downloadPolicy, replaceWidget, sha256, validateManifest, verifyInstalled,
 } from "../../docs/javascripts/radio-installer.mjs";
 
 const encoder = new TextEncoder();
@@ -482,7 +482,8 @@ test("corrupt/missing downloads are rejected before any mutation", async () => {
   const root = await fixture();
   const { manifest, fetcher } = await releaseFixture();
   await assert.rejects(preparePackage(manifest, base, () => {}, async () => new Response("bad")), /verification failed: AeroGrid-0\.4\.0\.zip/);
-  await assert.rejects(preparePackage(manifest, base, () => {}, async () => new Response("", { status: 404 })), /HTTP 404/);
+  await assert.rejects(preparePackage(manifest, base, () => {}, async () => new Response("", { status: 404 })),
+    /AeroGrid-0\.4\.0\.zip is not available\. Reload this page/);
   const corrupt = structuredClone(manifest);
   corrupt.files[0].sha256 = "b".repeat(64);
   await assert.rejects(preparePackage(corrupt, base, () => {}, fetcher), /verification failed: main\.lua/);
@@ -515,9 +516,10 @@ test("a release downloads as one ZIP, extracts in manifest order and reports pro
   }
 });
 
-test("network and gateway failures retry; final failures name the download", async () => {
+test("network, stall and gateway failures retry visibly; final failures name the download", async () => {
   const { manifest, fetcher } = await releaseFixture();
-  const delays = retryDelays.splice(0, retryDelays.length, 0, 0);
+  const policy = { ...downloadPolicy };
+  Object.assign(downloadPolicy, { retryDelays: [0, 0], stallMs: 50 });
   try {
     let requests = 0;
     const flaky = (failures, error) => async (url) => {
@@ -543,10 +545,27 @@ test("network and gateway failures retry; final failures name the download", asy
     await assert.rejects(preparePackage(manifest, base, () => {}, async () => {
       requests++;
       return new Response("", { status: 404 });
-    }), /HTTP 404/);
+    }), /not available\. Reload this page/);
     assert.equal(requests, 1);
+
+    // A body that sends some data and then goes silent is aborted and retried.
+    requests = 0;
+    const messages = [];
+    const stalling = async (url, options) => {
+      if (++requests > 1) return fetcher(url, options);
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([0x50, 0x4b]));
+          options.signal.addEventListener("abort", () => controller.error(options.signal.reason));
+        },
+      }));
+    };
+    const prepared = await preparePackage(manifest, base, (message) => messages.push(message), stalling);
+    assert.equal(prepared.files.length, manifest.files.length);
+    assert.equal(requests, 2);
+    assert.ok(messages.includes("Connection problem; retrying download (1 of 2)"));
   } finally {
-    retryDelays.splice(0, retryDelays.length, ...delays);
+    Object.assign(downloadPolicy, policy);
   }
 });
 

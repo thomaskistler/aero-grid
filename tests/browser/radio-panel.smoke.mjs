@@ -457,6 +457,20 @@ try {
   await unsupported.waitForFunction(() => document.querySelector("[data-status]").textContent.includes("requires desktop Chrome"));
   assert.equal(await unsupported.locator("[data-connect]").isDisabled(), true);
   assert.equal(await unsupported.locator("[data-install]").isDisabled(), true);
+
+  const outdated = await context.newPage();
+  await outdated.addInitScript(() => {
+    if (window !== window.top) return;
+    window.hljs = { highlightAll() {} };
+    const Native = window.DecompressionStream;
+    window.DecompressionStream = function (format) {
+      if (format === "deflate-raw") throw new TypeError("Unsupported compression format");
+      return new Native(format);
+    };
+  });
+  await outdated.goto(new URL("user-guide/installation/", site).href);
+  await outdated.waitForFunction(() => document.querySelector("[data-status]").textContent.includes("newer version of Chrome"));
+  assert.equal(await outdated.locator("[data-connect]").isDisabled(), true);
   assert.deepEqual(errors, []);
   console.log("Chromium panel acceptance passed: USB icon, release selection, authorized downgrade/readback, failed checks/downloads, preserved data, disconnect, responsive layout, unsupported browser. OS picker selection is simulated; no radio was accessed.");
 } catch (error) {
