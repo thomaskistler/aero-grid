@@ -8,7 +8,7 @@ import {
 } from "../../docs/javascripts/radio-storage.mjs";
 import {
   actionFor, ContentMismatchError, isDeveloperVersion, loadCatalog, loadRelease, preparePackage,
-  downloadPolicy, replaceWidget, sha256, validateManifest, verifyInstalled,
+  downloadPolicy, replaceWidget, sha256, validateManifest, verifyInstalled, writePolicy,
 } from "../../docs/javascripts/radio-installer.mjs";
 
 const encoder = new TextEncoder();
@@ -130,6 +130,7 @@ class MemoryFile {
         if (this.context.corrupt) this.data = encoder.encode("corrupt");
       },
       close: async () => {
+        await this.context.beforeClose?.(this.path);
         if (this.context.failClose) throw new Error("USB close failed");
         this.context.events.push(`close:${this.path}`);
       },
@@ -566,6 +567,44 @@ test("network, stall and gateway failures retry visibly; final failures name the
     assert.ok(messages.includes("Connection problem; retrying download (1 of 2)"));
   } finally {
     Object.assign(downloadPolicy, policy);
+  }
+});
+
+test("writes overlap up to the limit and stop starting files after the first failure", async () => {
+  const { manifest, fetcher, content, repack } = await releaseFixture();
+  for (let index = 0; index < 10; index++) content[`lib/part${index}.lua`] = encoder.encode(`return ${index}`);
+  await repack();
+  const prepared = await preparePackage(manifest, base, () => {}, fetcher);
+  const policy = { ...writePolicy };
+  try {
+    writePolicy.concurrency = 4;
+    const root = await fixture("absent");
+    let open = 0;
+    let peak = 0;
+    root.context.beforeClose = async () => {
+      peak = Math.max(peak, ++open);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      open--;
+    };
+    const updates = [];
+    await replaceWidget(root, prepared, (text, completed, total) => updates.push([text, completed, total]));
+    assert.equal(peak, 4);
+    assert.ok(updates.some(([text, completed]) => text.startsWith("Writing") && completed > 0));
+    await verifyInstalled(root, manifest);
+
+    const failing = await fixture("absent");
+    let closes = 0;
+    failing.context.beforeClose = async (path) => {
+      await new Promise((resolve) => setTimeout(resolve, path.endsWith("part1.lua") ? 1 : 5));
+      closes++;
+      if (path.endsWith("part1.lua")) throw new Error("USB close failed");
+    };
+    await assert.rejects(replaceWidget(failing, prepared), /^Error: Writing WIDGETS\/AeroGrid\/lib\/part1\.lua: USB close failed/);
+    const opened = failing.context.events.filter((event) => event.startsWith("open:")).length;
+    assert.ok(opened < prepared.files.length);
+    assert.equal(closes, opened);
+  } finally {
+    Object.assign(writePolicy, policy);
   }
 });
 

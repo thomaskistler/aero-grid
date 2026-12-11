@@ -370,6 +370,24 @@ export async function preparePackage(manifest, base, progress, fetcher = globalT
   return prepared;
 }
 
+export const writePolicy = { concurrency: 32 };
+
+async function writeFile(directory, name, bytes) {
+  const handle = await directory.getFileHandle(name, { create: true });
+  const stream = await handle.createWritable();
+  try {
+    await stream.write(bytes);
+    await stream.close();
+  } catch (error) {
+    try {
+      await stream.abort();
+    } catch (abortError) {
+      throw new Error(`${error.message}; closing the failed stream also failed: ${abortError.message}`);
+    }
+    throw error;
+  }
+}
+
 async function directoryFor(root, path, cache) {
   let directory = root;
   let key = "";
@@ -535,24 +553,33 @@ export async function replaceWidget(root, prepared, progress = () => {}, { allow
     changed = true;
     const target = await widgets.getDirectoryHandle("AeroGrid", { create: true });
     const directories = new Map();
-    for (const [index, file] of prepared.files.entries()) {
-      stage = `Writing WIDGETS/AeroGrid/${file.path}`;
-      progress(stage, index, prepared.files.length);
-      const parts = file.path.split("/");
-      const directory = await directoryFor(target, parts.slice(0, -1), directories);
-      const handle = await directory.getFileHandle(parts.at(-1), { create: true });
-      const stream = await handle.createWritable();
-      try {
-        await stream.write(file.bytes);
-        await stream.close();
-      } catch (error) {
+    const parents = [];
+    for (const file of prepared.files) {
+      parents.push(await directoryFor(target, file.path.split("/").slice(0, -1), directories));
+    }
+    // Chrome security-scans many file types for about a second on close; overlapping writes hides that wait.
+    const total = prepared.files.length;
+    let next = 0;
+    let done = 0;
+    let failure;
+    const worker = async () => {
+      while (!failure && next < total) {
+        const index = next++;
+        const file = prepared.files[index];
+        progress(`Writing WIDGETS/AeroGrid/${file.path}`, done, total);
         try {
-          await stream.abort();
-        } catch (abortError) {
-          throw new Error(`${error.message}; closing the failed stream also failed: ${abortError.message}`);
+          await writeFile(parents[index], file.path.split("/").at(-1), file.bytes);
+        } catch (error) {
+          failure ??= { path: file.path, error };
+          return;
         }
-        throw error;
+        done++;
       }
+    };
+    await Promise.all(Array.from({ length: Math.min(writePolicy.concurrency, total) }, worker));
+    if (failure) {
+      stage = `Writing WIDGETS/AeroGrid/${failure.path}`;
+      throw failure.error;
     }
     stage = "Verifying installed files";
     await verifyInstalled(root, prepared, progress);
