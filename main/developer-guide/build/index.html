@@ -300,8 +300,10 @@ connections, <code>radio-installer.mjs</code> handles verified widget replacemen
 <code>radio-panel.mjs</code> drives the UI, and <code>radio-connection-help.mjs</code> provides help.</p>
 <p>Automatic installation uses mirrored published stable releases and the rolling
 <code>dev</code> release, not checkout sources. Dev is opt-in; beta/RC releases are
-excluded. Only <code>WIDGETS/AeroGrid</code> is replaced. Downloads and installed content
-are verified, but there is no backup or rollback.</p>
+excluded. Each release is mirrored as its ZIP plus a file manifest; the
+installer downloads the ZIP once, retrying network failures, and unpacks it in
+the browser. Only <code>WIDGETS/AeroGrid</code> is replaced. Downloads and installed
+content are verified, but there is no backup or rollback.</p>
 <p>To preview with mirrored assets:</p>
 <pre><code class="language-sh">make docs
 python3 tools/installer_assets.py --output build/docs/installer

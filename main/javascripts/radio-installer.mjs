@@ -7,6 +7,7 @@ const RELEASE_ROOT = "https://github.com/thomaskistler/aero-grid/releases";
 const MAX_FILES = 1500;
 const MAX_TOTAL = 64 * 1024 * 1024;
 const MAX_FILE = 2 * 1024 * 1024;
+const MAX_ARCHIVE = 16 * 1024 * 1024;
 const preparedPackages = new WeakSet();
 
 export function isDeveloperVersion(version) {
@@ -88,37 +89,87 @@ export function validateManifest(manifest) {
   return manifest;
 }
 
-async function fetchBytes(url, limit, fetcher) {
+class TransientError extends Error {}
+
+/** Retry delays and the no-data timeout for downloads; tests may shorten them. */
+export const downloadPolicy = { retryDelays: [1000, 3000], stallMs: 30000 };
+
+async function readStream(stream, limit, tooLarge, onChunk = () => {}) {
+  const reader = stream.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) throw new Error(tooLarge);
+      chunks.push(value);
+      onChunk(size);
+    }
+  } finally {
+    await reader.cancel();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
+async function fetchOnce(url, limit, fetcher, onProgress) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
+  let stalled = false;
+  let timer;
+  const watch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      controller.abort();
+    }, downloadPolicy.stallMs);
+  };
+  watch();
   try {
     const response = await fetcher(url, { signal: controller.signal, cache: "no-store", credentials: "omit" });
+    if ([502, 503, 504].includes(response.status)) throw new TransientError(`HTTP ${response.status} loading ${url}.`);
     if (!response.ok) throw new HttpError(response.status, url);
-    if (Number(response.headers.get("content-length")) > limit) throw new Error(`Download is too large: ${url}.`);
+    const length = Number(response.headers.get("content-length")) || 0;
+    if (length > limit) throw new Error(`Download is too large: ${url}.`);
     if (!response.body) throw new Error(`Empty download: ${url}.`);
-    const reader = response.body.getReader();
-    const chunks = [];
-    let size = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > limit) throw new Error(`Download is too large: ${url}.`);
-        chunks.push(value);
-      }
-    } finally {
-      await reader.cancel();
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return bytes;
+    return await readStream(response.body, limit, `Download is too large: ${url}.`, (size) => {
+      watch();
+      onProgress(size, length);
+    });
+  } catch (error) {
+    if (stalled) throw new TransientError(`Download stalled: ${url}.`, { cause: error });
+    // fetch() and body reads report connection failures as TypeError.
+    if (error instanceof TypeError) throw new TransientError(`Network error loading ${url}: ${error.message}.`, { cause: error });
+    throw error;
   } finally {
-    clearTimeout(timeout);
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Retries network failures, stalls and gateway errors. onProgress receives (received, total or 0);
+ * onRetry receives (retry, retries) before each retry.
+ */
+async function fetchBytes(url, limit, fetcher, { onProgress = () => {}, onRetry = () => {} } = {}) {
+  const delays = downloadPolicy.retryDelays;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchOnce(url, limit, fetcher, onProgress);
+    } catch (error) {
+      if (!(error instanceof TransientError)) throw error;
+      if (attempt >= delays.length) {
+        throw new Error(`${error.message} Check your internet connection and try again.`, { cause: error.cause });
+      }
+      console.warn("[AeroGrid installer] Retrying download.", url, error);
+      onRetry(attempt + 1, delays.length);
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    }
   }
 }
 
@@ -227,31 +278,89 @@ export async function loadCatalog(base, fetcher = globalThis.fetch) {
   return { schema: 1, latest: published[0].version, releases: published };
 }
 
+/** Maps entry names to { flags, method, size, data } using a ZIP's central directory; no ZIP64. */
+function zipEntries(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const invalid = () => new Error("Invalid release ZIP archive.");
+  let end = -1;
+  for (let offset = bytes.length - 22; offset >= Math.max(0, bytes.length - 22 - 0xffff); offset--) {
+    if (view.getUint32(offset, true) === 0x06054b50) {
+      end = offset;
+      break;
+    }
+  }
+  if (end < 0) throw invalid();
+  const decoder = new TextDecoder();
+  const entries = new Map();
+  let offset = view.getUint32(end + 16, true);
+  for (let index = view.getUint16(end + 10, true); index > 0; index--) {
+    if (offset + 46 > end || view.getUint32(offset, true) !== 0x02014b50) throw invalid();
+    const nameLength = view.getUint16(offset + 28, true);
+    const next = offset + 46 + nameLength + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+    const local = view.getUint32(offset + 42, true);
+    if (next > end || local + 30 > end || view.getUint32(local, true) !== 0x04034b50) throw invalid();
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const compressedSize = view.getUint32(offset + 20, true);
+    const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
+    if (start + compressedSize > end || entries.has(name)) throw invalid();
+    entries.set(name, {
+      flags: view.getUint16(offset + 8, true), method: view.getUint16(offset + 10, true),
+      size: view.getUint32(offset + 24, true), data: bytes.subarray(start, start + compressedSize),
+    });
+    offset = next;
+  }
+  return entries;
+}
+
+async function extract(entry, size) {
+  if (entry.method === 0) return entry.data.slice();
+  const stream = new Blob([entry.data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return readStream(stream, size, "Extracted file is too large.");
+}
+
 /**
- * Downloads and verifies all files without touching the radio; returns { version, files }.
- * Each file adds bytes to its manifest entry. progress receives (text, completed, total).
+ * Downloads the release ZIP once and verifies it and every file without touching the radio;
+ * returns { version, files }. Each file adds bytes to its manifest entry.
+ * progress receives (text, completed, total).
  */
 export async function preparePackage(manifest, base, progress, fetcher = globalThis.fetch) {
   // Detach from caller-owned metadata before network waits or destructive operations.
   const pinned = validateManifest(structuredClone(manifest));
-  const files = [];
-  let completed = 0;
-  for (let start = 0; start < pinned.files.length; start += 4) {
-    const results = await Promise.allSettled(pinned.files.slice(start, start + 4).map(async (file) => {
-      progress(`Downloading ${file.path}`, completed, pinned.files.length);
-      const url = new URL(`releases/${isDeveloperVersion(pinned.version) ? "dev" : pinned.version}/${file.path}`, base);
-      const bytes = await fetchBytes(url, MAX_FILE, fetcher);
-      if (bytes.length !== file.size || await sha256(bytes) !== file.sha256) {
-        throw new Error(`Download content verification failed: ${file.path}. No radio files were changed.`);
-      }
-      progress(`Downloaded ${file.path}`, ++completed, pinned.files.length);
-      return { ...file, bytes };
-    }));
-    for (const result of results) {
-      if (result.status === "rejected") throw result.reason;
-      files.push(result.value);
+  const folder = isDeveloperVersion(pinned.version) ? "dev" : pinned.version;
+  const name = `AeroGrid-${folder}.zip`;
+  const label = `Downloading ${name}`;
+  progress(label, 0, 0);
+  let archive;
+  try {
+    archive = await fetchBytes(new URL(`releases/${folder}/${name}`, base), MAX_ARCHIVE, fetcher, {
+      onProgress: (received, total) => progress(label, received, total),
+      onRetry: (retry, retries) => progress(`Connection problem; retrying download (${retry} of ${retries})`, 0, 0),
+    });
+  } catch (error) {
+    // The site was likely updated after this page loaded.
+    if (error instanceof HttpError && error.status === 404) {
+      throw new Error(`${name} is not available. Reload this page and try again.`, { cause: error });
     }
+    throw error;
   }
+  if (await sha256(archive) !== pinned.archiveSha256) throw new Error(`Download content verification failed: ${name}.`);
+  const entries = zipEntries(archive);
+  const files = [];
+  for (const [index, file] of pinned.files.entries()) {
+    progress(`Extracting ${file.path}`, index, pinned.files.length);
+    const failure = `Download content verification failed: ${file.path}.`;
+    const entry = entries.get(`WIDGETS/AeroGrid/${file.path}`);
+    if (!entry || entry.flags & 1 || ![0, 8].includes(entry.method) || entry.size !== file.size) throw new Error(failure);
+    let bytes;
+    try {
+      bytes = await extract(entry, file.size);
+    } catch (error) {
+      throw new Error(failure, { cause: error });
+    }
+    if (bytes.length !== file.size || await sha256(bytes) !== file.sha256) throw new Error(failure);
+    files.push({ ...file, bytes });
+  }
+  progress(`Extracted ${pinned.files.length} files`, pinned.files.length, pinned.files.length);
   const metadata = files.find((file) => file.path === "lib/package.lua");
   if (packageVersion(new TextDecoder().decode(metadata.bytes)) !== pinned.version) {
     throw new Error("Package version does not match the release manifest.");
@@ -259,6 +368,24 @@ export async function preparePackage(manifest, base, progress, fetcher = globalT
   const prepared = { version: pinned.version, files };
   preparedPackages.add(prepared);
   return prepared;
+}
+
+export const writePolicy = { concurrency: 8 };
+
+async function writeFile(directory, name, bytes) {
+  const handle = await directory.getFileHandle(name, { create: true });
+  const stream = await handle.createWritable();
+  try {
+    await stream.write(bytes);
+    await stream.close();
+  } catch (error) {
+    try {
+      await stream.abort();
+    } catch (abortError) {
+      throw new Error(`${error.message}; closing the failed stream also failed: ${abortError.message}`);
+    }
+    throw error;
+  }
 }
 
 async function directoryFor(root, path, cache) {
@@ -426,24 +553,33 @@ export async function replaceWidget(root, prepared, progress = () => {}, { allow
     changed = true;
     const target = await widgets.getDirectoryHandle("AeroGrid", { create: true });
     const directories = new Map();
-    for (const [index, file] of prepared.files.entries()) {
-      stage = `Writing WIDGETS/AeroGrid/${file.path}`;
-      progress(stage, index, prepared.files.length);
-      const parts = file.path.split("/");
-      const directory = await directoryFor(target, parts.slice(0, -1), directories);
-      const handle = await directory.getFileHandle(parts.at(-1), { create: true });
-      const stream = await handle.createWritable();
-      try {
-        await stream.write(file.bytes);
-        await stream.close();
-      } catch (error) {
+    const parents = [];
+    for (const file of prepared.files) {
+      parents.push(await directoryFor(target, file.path.split("/").slice(0, -1), directories));
+    }
+    // Chrome security-scans many file types for about a second on close; overlapping writes hides that wait.
+    const total = prepared.files.length;
+    let next = 0;
+    let done = 0;
+    let failure;
+    const worker = async () => {
+      while (!failure && next < total) {
+        const index = next++;
+        const file = prepared.files[index];
+        progress(`Writing WIDGETS/AeroGrid/${file.path}`, done, total);
         try {
-          await stream.abort();
-        } catch (abortError) {
-          throw new Error(`${error.message}; closing the failed stream also failed: ${abortError.message}`);
+          await writeFile(parents[index], file.path.split("/").at(-1), file.bytes);
+        } catch (error) {
+          failure ??= { path: file.path, error };
+          return;
         }
-        throw error;
+        done++;
       }
+    };
+    await Promise.all(Array.from({ length: Math.min(writePolicy.concurrency, total) }, worker));
+    if (failure) {
+      stage = `Writing WIDGETS/AeroGrid/${failure.path}`;
+      throw failure.error;
     }
     stage = "Verifying installed files";
     await verifyInstalled(root, prepared, progress);
