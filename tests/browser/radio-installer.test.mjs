@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { crc32, deflateRawSync } from "node:zlib";
 import {
   child, compareVersions, inspectRoot, inspectWidget, packageVersion,
   parseRadioMetadata, parseVersion, radioHardware, radioCompatibility, RadioStorage,
 } from "../../docs/javascripts/radio-storage.mjs";
 import {
   actionFor, ContentMismatchError, isDeveloperVersion, loadCatalog, loadRelease, preparePackage,
-  replaceWidget, sha256, validateManifest, verifyInstalled,
+  replaceWidget, retryDelays, sha256, validateManifest, verifyInstalled,
 } from "../../docs/javascripts/radio-installer.mjs";
 
 const encoder = new TextEncoder();
@@ -32,9 +33,9 @@ test("developer releases stay separate from latest stable and verify their pinne
     ...fixtureRelease.content,
     "lib/package.lua": encoder.encode(`return {\n version = "${version}",\n}`),
   };
-  manifest.files = await Promise.all(Object.entries(content).map(async ([path, bytes]) => ({
-    path, size: bytes.length, sha256: await sha256(bytes),
-  })));
+  const developerPackage = await releasePackage(content);
+  manifest.archiveSha256 = developerPackage.archiveSha256;
+  manifest.files = developerPackage.files;
   const developer = {
     tag_name: "dev", name: `AeroGrid ${version} (developer build)`, draft: false, prerelease: true,
     assets: ["AeroGrid-dev.zip", "AeroGrid-dev.zip.sha256"].map((name) => ({
@@ -52,8 +53,7 @@ test("developer releases stay separate from latest stable and verify their pinne
     if (address.endsWith("/tags/dev")) return Response.json(developer);
     if (address.includes("?per_page")) return Response.json([developer, fixtureRelease.release]);
     if (address.endsWith("/releases/dev/manifest.json")) return Response.json(manifest);
-    const path = address.split("/releases/dev/")[1];
-    if (path in content) return new Response(content[path]);
+    if (address.endsWith("/releases/dev/AeroGrid-dev.zip")) return new Response(developerPackage.archive);
     return fixtureRelease.fetcher(url);
   };
   assert.equal(isDeveloperVersion(version), true);
@@ -215,19 +215,65 @@ async function fixture(widget = "old") {
   return root;
 }
 
+function zipArchive(entries, method = 8) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [name, data] of entries) {
+    const path = encoder.encode(name);
+    const body = method === 8 ? new Uint8Array(deflateRawSync(data)) : data;
+    const local = new DataView(new ArrayBuffer(30));
+    const central = new DataView(new ArrayBuffer(46));
+    local.setUint32(0, 0x04034b50, true);
+    central.setUint32(0, 0x02014b50, true);
+    for (const [view, start] of [[local, 4], [central, 6]]) {
+      view.setUint16(start, 20, true);
+      view.setUint16(start + 4, method, true);
+      view.setUint32(start + 10, crc32(data), true);
+      view.setUint32(start + 14, body.length, true);
+      view.setUint32(start + 18, data.length, true);
+      view.setUint16(start + 22, path.length, true);
+    }
+    central.setUint32(42, offset, true);
+    locals.push(new Uint8Array(local.buffer), path, body);
+    centrals.push(new Uint8Array(central.buffer), path);
+    offset += 30 + path.length + body.length;
+  }
+  const size = centrals.reduce((total, part) => total + part.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, entries.length, true);
+  end.setUint16(10, entries.length, true);
+  end.setUint32(12, size, true);
+  end.setUint32(16, offset, true);
+  return new Uint8Array(Buffer.concat([...locals, ...centrals, new Uint8Array(end.buffer)]));
+}
+
+/** Packs widget content like a release ZIP; returns { archive, archiveSha256, files }. */
+async function releasePackage(content, method = 8) {
+  const archive = zipArchive([
+    ...Object.entries(content).map(([path, bytes]) => [`WIDGETS/AeroGrid/${path}`, bytes]),
+    ["LICENSE", encoder.encode("GPL")],
+  ], method);
+  return {
+    archive, archiveSha256: await sha256(archive),
+    files: await Promise.all(Object.entries(content).map(async ([path, bytes]) => ({
+      path, size: bytes.length, sha256: await sha256(bytes),
+    }))),
+  };
+}
+
 async function releaseFixture() {
   const content = {
     "main.lua": encoder.encode("return {}"),
     "lib/package.lua": encoder.encode('return {\n version = "0.4.0",\n}'),
     "assets/satellite.png": new Uint8Array([0, 255, 8, 64]),
   };
+  let { archive, archiveSha256, files } = await releasePackage(content);
   const manifest = {
     schema: 1, version: "0.4.0",
     release: "https://github.com/thomaskistler/aero-grid/releases/tag/v0.4.0",
-    archiveSha256: "a".repeat(64),
-    files: await Promise.all(Object.entries(content).map(async ([path, bytes]) => ({
-      path, size: bytes.length, sha256: await sha256(bytes),
-    }))),
+    archiveSha256, files,
   };
   const release = {
     tag_name: "v0.4.0", draft: false, prerelease: false,
@@ -239,10 +285,14 @@ async function releaseFixture() {
     const address = String(url);
     if (address === "https://api.github.com/repos/thomaskistler/aero-grid/releases/tags/v0.4.0") return Response.json(release);
     if (address === new URL("releases/0.4.0/manifest.json", base).href) return Response.json(manifest);
-    const path = address.split("/releases/0.4.0/")[1];
-    return path in content ? new Response(content[path]) : new Response("missing", { status: 404 });
+    if (address === new URL("releases/0.4.0/AeroGrid-0.4.0.zip", base).href) return new Response(archive);
+    return new Response("missing", { status: 404 });
   };
-  return { manifest, content, release, fetcher };
+  // Rebuilds the archive and manifest after a test changes content.
+  const repack = async (method = 8) => {
+    ({ archive, archiveSha256: manifest.archiveSha256, files: manifest.files } = await releasePackage(content, method));
+  };
+  return { manifest, content, release, fetcher, repack };
 }
 
 async function snapshot(root) {
@@ -431,8 +481,14 @@ test("manifest rejects traversal, case/file collisions, bad hashes, counts and s
 test("corrupt/missing downloads are rejected before any mutation", async () => {
   const root = await fixture();
   const { manifest, fetcher } = await releaseFixture();
-  await assert.rejects(preparePackage(manifest, base, () => {}, async () => new Response("bad")), /verification/);
+  await assert.rejects(preparePackage(manifest, base, () => {}, async () => new Response("bad")), /verification failed: AeroGrid-0\.4\.0\.zip/);
   await assert.rejects(preparePackage(manifest, base, () => {}, async () => new Response("", { status: 404 })), /HTTP 404/);
+  const corrupt = structuredClone(manifest);
+  corrupt.files[0].sha256 = "b".repeat(64);
+  await assert.rejects(preparePackage(corrupt, base, () => {}, fetcher), /verification failed: main\.lua/);
+  const extra = structuredClone(manifest);
+  extra.files.push({ path: "lib/extra.lua", size: 1, sha256: "b".repeat(64) });
+  await assert.rejects(preparePackage(extra, base, () => {}, fetcher), /verification failed: lib\/extra\.lua/);
   const prepared = await preparePackage(manifest, base, () => {}, fetcher);
   prepared.files[0].bytes[0] ^= 1;
   await assert.rejects(replaceWidget(root, prepared), /Prepared content changed/);
@@ -440,49 +496,65 @@ test("corrupt/missing downloads are rejected before any mutation", async () => {
   assert.deepEqual(root.context.events, []);
 });
 
-test("downloads overlap in bounded batches, retain order and drain failures before returning", async () => {
-  const { manifest, fetcher, content } = await releaseFixture();
-  for (let index = 0; index < 8; index++) {
-    const path = `assets/icon${index}.png`;
-    content[path] = new Uint8Array([index]);
-    manifest.files.push({ path, size: 1, sha256: await sha256(content[path]) });
+test("a release downloads as one ZIP, extracts in manifest order and reports progress", async () => {
+  const { manifest, fetcher, content, repack } = await releaseFixture();
+  for (let index = 0; index < 8; index++) content[`assets/icon${index}.png`] = new Uint8Array([index, 0, 0, 0]);
+  for (const method of [8, 0]) {
+    await repack(method);
+    const requests = [];
+    const progress = [];
+    const prepared = await preparePackage(manifest, base, (_message, done, total) => progress.push([done, total]),
+      async (url) => {
+        requests.push(String(url));
+        return fetcher(url);
+      });
+    assert.deepEqual(requests, [new URL("releases/0.4.0/AeroGrid-0.4.0.zip", base).href]);
+    assert.deepEqual(prepared.files.map((file) => [file.path, [...file.bytes]]),
+      manifest.files.map((file) => [file.path, [...content[file.path]]]));
+    assert.deepEqual(progress.at(-1), [manifest.files.length, manifest.files.length]);
   }
-  let active = 0;
-  let peak = 0;
-  let requests = 0;
-  const delayed = (fail = false) => async (url) => {
-    requests++;
-    peak = Math.max(peak, ++active);
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      if (fail && String(url).endsWith("/main.lua")) throw new Error("Download failed");
-      return await fetcher(url);
-    } finally {
-      active--;
+});
+
+test("network and gateway failures retry; final failures name the download", async () => {
+  const { manifest, fetcher } = await releaseFixture();
+  const delays = retryDelays.splice(0, retryDelays.length, 0, 0);
+  try {
+    let requests = 0;
+    const flaky = (failures, error) => async (url) => {
+      if (++requests <= failures) throw error;
+      return fetcher(url);
+    };
+    for (const error of [new TypeError("Failed to fetch"), new TypeError("network error")]) {
+      requests = 0;
+      assert.equal((await preparePackage(manifest, base, () => {}, flaky(2, error))).files.length, manifest.files.length);
+      assert.equal(requests, 3);
     }
-  };
-  const progress = [];
-  const prepared = await preparePackage(manifest, base, (_message, done) => progress.push(done), delayed());
-  assert.equal(peak, 4);
-  assert.equal(active, 0);
-  assert.equal(requests, manifest.files.length);
-  assert.deepEqual(prepared.files.map((file) => file.path), manifest.files.map((file) => file.path));
-  assert.ok(progress.every((done, index) => index === 0 || done >= progress[index - 1]));
-  assert.equal(progress.at(-1), manifest.files.length);
-  requests = 0;
-  await assert.rejects(preparePackage(manifest, base, () => {}, delayed(true)), /Download failed/);
-  assert.equal(active, 0);
-  assert.equal(requests, 4);
+    requests = 0;
+    await assert.rejects(preparePackage(manifest, base, () => {}, flaky(3, new TypeError("Failed to fetch"))),
+      /^Error: Network error loading \S+\/releases\/0\.4\.0\/AeroGrid-0\.4\.0\.zip: Failed to fetch\. Check your internet connection/);
+    assert.equal(requests, 3);
+    requests = 0;
+    await assert.rejects(preparePackage(manifest, base, () => {}, async () => {
+      requests++;
+      return new Response("", { status: 503 });
+    }), /HTTP 503 loading .*AeroGrid-0\.4\.0\.zip\. Check your internet connection/);
+    assert.equal(requests, 3);
+    requests = 0;
+    await assert.rejects(preparePackage(manifest, base, () => {}, async () => {
+      requests++;
+      return new Response("", { status: 404 });
+    }), /HTTP 404/);
+    assert.equal(requests, 1);
+  } finally {
+    retryDelays.splice(0, retryDelays.length, ...delays);
+  }
 });
 
 test("writing reuses directory handles and verification scans each widget directory only once", async () => {
   const root = await fixture();
-  const { manifest, fetcher, content } = await releaseFixture();
-  for (let index = 0; index < 8; index++) {
-    const path = `assets/nested/icon${index}.png`;
-    content[path] = new Uint8Array([index]);
-    manifest.files.push({ path, size: 1, sha256: await sha256(content[path]) });
-  }
+  const { manifest, fetcher, content, repack } = await releaseFixture();
+  for (let index = 0; index < 8; index++) content[`assets/nested/icon${index}.png`] = new Uint8Array([index]);
+  await repack();
   root.context.directoryLookups = [];
   await replaceWidget(root, await preparePackage(manifest, base, () => {}, fetcher));
   assert.equal(root.context.directoryLookups.filter((path) => path === "WIDGETS/AeroGrid/assets").length, 1);

@@ -221,7 +221,7 @@ try {
   await page.waitForFunction(() => !document.querySelector("[data-install]").disabled);
 
   // A failed download must leave even the old bytecode untouched.
-  await page.route("**/installer/releases/**/main.lua", (route) => route.fulfill({ status: 503, body: "Unavailable" }));
+  await page.route("**/installer/releases/**/*.zip", (route) => route.fulfill({ status: 503, body: "Unavailable" }));
   await activate("[data-install]");
   await activate("[data-confirm-start]");
   assert.equal(await page.locator("[data-confirm-dialog]").isVisible(), true);
@@ -233,13 +233,13 @@ try {
   assert.equal(await read("WIDGETS/AeroGrid/main.luac"), "stale bytecode");
   await activate("[data-confirm-close]");
   assert.equal(await page.locator("[data-confirm-dialog]").isVisible(), false);
-  await page.unroute("**/installer/releases/**/main.lua");
+  await page.unroute("**/installer/releases/**/*.zip");
 
   let releaseDownload;
   let notifyDownloadStarted;
   const downloadGate = new Promise((resolve) => { releaseDownload = resolve; });
   const downloadStarted = new Promise((resolve) => { notifyDownloadStarted = resolve; });
-  await page.route("**/installer/releases/**/main.lua", async (route) => {
+  await page.route("**/installer/releases/**/*.zip", async (route) => {
     notifyDownloadStarted();
     await downloadGate;
     await route.continue();

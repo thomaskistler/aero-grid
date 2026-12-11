@@ -79,6 +79,7 @@ class InstallerAssetsTests(unittest.TestCase):
             manifest = json.loads((output / "releases/dev/manifest.json").read_text())
             self.assertEqual(manifest["version"], version)
             self.assertTrue(manifest["release"].endswith("/tag/dev"))
+            self.assertEqual((output / "releases/dev/AeroGrid-dev.zip").read_bytes(), path.read_bytes())
             self.assertEqual(json.loads((output / "latest.json").read_text())["version"], "1.2.3")
             self.assertFalse((output / "releases" / version).exists())
             developer["name"] = "AeroGrid 1.2.3 (developer build)"
@@ -161,10 +162,17 @@ class InstallerAssetsTests(unittest.TestCase):
             self.assertEqual(json.loads((root / "site/latest.json").read_text()), manifest)
             self.assertGreater(len(manifest["files"]), 40)
             self.assertFalse((root / "site/LICENSE").exists())
-            for entry in manifest["files"]:
-                data = (root / "site/releases" / version / entry["path"]).read_bytes()
-                self.assertEqual(len(data), entry["size"])
-                self.assertEqual(hashlib.sha256(data).hexdigest(), entry["sha256"])
+            mirrored = root / "site/releases" / version
+            self.assertEqual(sorted(item.name for item in mirrored.iterdir()),
+                             [f"AeroGrid-{version}.zip", "manifest.json"])
+            data = (mirrored / f"AeroGrid-{version}.zip").read_bytes()
+            self.assertEqual(data, path.read_bytes())
+            self.assertEqual(hashlib.sha256(data).hexdigest(), manifest["archiveSha256"])
+            with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+                for entry in manifest["files"]:
+                    content = bundle.read(installer.PREFIX + entry["path"])
+                    self.assertEqual(len(content), entry["size"])
+                    self.assertEqual(hashlib.sha256(content).hexdigest(), entry["sha256"])
             with self.assertRaisesRegex(ValueError, "already exists"):
                 installer.publish(release_metadata(version), path.read_bytes(),
                                   path.with_name(path.name + ".sha256").read_text(), root / "site")

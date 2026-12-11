@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Mirror validated stable and rolling developer releases into a documentation site."""
+"""Mirror validated stable and rolling developer release ZIPs and manifests into a documentation site."""
 import argparse
 import hashlib
 import io
@@ -140,10 +140,8 @@ def publish(release, archive, checksum, output, latest=True):
             for name, data in sorted(files.items())
         ],
     }
-    for name, data in files.items():
-        destination = target / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(data)
+    target.mkdir(parents=True)
+    (target / f"AeroGrid-{'dev' if developer else version}.zip").write_bytes(archive)
     (target / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     if latest and not developer:
         (output / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
