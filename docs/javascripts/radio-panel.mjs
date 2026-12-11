@@ -351,9 +351,7 @@ if (panel) {
     let replacing = false;
     const report = (text, count, total) => {
       message(text);
-      // Without a value, the bar animates instead of showing a fraction.
-      if (count === null) progress.removeAttribute("value");
-      else progress.value = total ? count / total : 0;
+      progress.value = total ? count / total : 0;
     };
     try {
       await permission;
@@ -381,7 +379,6 @@ if (panel) {
     } catch (error) {
       if (replacing) incomplete = true;
       title.textContent = "Installation failed";
-      if (!progress.hasAttribute("value")) progress.value = 0;
       console.error("[AeroGrid installer] Installation failed.", error, error.cause?.differences);
       message(`${error.message}${replacing ? "" : " No radio files were changed."}`, true);
     } finally {

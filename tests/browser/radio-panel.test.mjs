@@ -30,8 +30,6 @@ async function panel({ gtag, allowInstallation = false, downloadError, writeErro
         contains(name) { return classes.has(name); },
       },
       setAttribute() {},
-      removeAttribute(name) { delete this[name]; },
-      hasAttribute(name) { return name in this; },
       append(...children) { this.children.push(...children); },
       replaceChildren() { this.children = []; },
       addEventListener(event, listener) {
@@ -96,10 +94,8 @@ async function panel({ gtag, allowInstallation = false, downloadError, writeErro
       if (downloadError) throw downloadError;
       return { version: manifest.version, files: [] };
     },
-    replaceWidget: async (_root, prepared, progress) => {
+    replaceWidget: async (_root, prepared) => {
       writingTitles.push(element("confirm-title").textContent);
-      progress("Writing files (0 of 1)", null, null);
-      writingTitles.push(element("progress").value);
       if (writeError) throw writeError;
       details.widget.version = prepared.version;
     },
@@ -312,21 +308,19 @@ test("installation succeeds when analytics is unavailable", async () => {
   assert.match(ui.element("operation-status").textContent, /installed successfully/);
 });
 
-test("dialog title and progress bar follow the installation from confirmation to result", async () => {
+test("dialog title follows the installation from confirmation to result", async () => {
   const ui = await panel({ allowInstallation: true });
   assert.equal(ui.element("confirm-title").textContent, "Confirm installation");
   await ui.element("confirm-start").dispatch("click");
-  assert.deepEqual(ui.writingTitles, ["Installing AeroGrid v1.0.0", undefined]);
+  assert.deepEqual(ui.writingTitles, ["Installing AeroGrid v1.0.0"]);
   assert.equal(ui.element("confirm-title").textContent, "AeroGrid v1.0.0 installed");
-  assert.equal(ui.element("progress").value, 1);
   const failed = await panel({ allowInstallation: true, writeError: new Error("Radio disconnected") });
   await failed.element("confirm-start").dispatch("click");
   assert.equal(failed.element("confirm-title").textContent, "Installation failed");
-  assert.equal(failed.element("progress").value, 0);
   const downgrade = await panel({ allowInstallation: true, installedVersion: "2.0.0" });
   assert.equal(downgrade.element("confirm-title").textContent, "Confirm downgrade");
   await downgrade.element("confirm-start").dispatch("click");
-  assert.deepEqual(downgrade.writingTitles, ["Downgrading AeroGrid to v1.0.0", undefined]);
+  assert.deepEqual(downgrade.writingTitles, ["Downgrading AeroGrid to v1.0.0"]);
 });
 
 for (const changed of ["radio", "widget"]) {

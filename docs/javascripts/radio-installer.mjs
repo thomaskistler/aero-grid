@@ -370,7 +370,7 @@ export async function preparePackage(manifest, base, progress, fetcher = globalT
   return prepared;
 }
 
-export const writePolicy = { concurrency: 32 };
+export const writePolicy = { concurrency: 8 };
 
 async function writeFile(directory, name, bytes) {
   const handle = await directory.getFileHandle(name, { create: true });
@@ -507,8 +507,7 @@ async function deleteWidgetTree(parent, directory, path, budget = { remaining: 1
  * Requires SD-root write permission and a package from preparePackage; rechecks bytes before deletion.
  * Replaces only WIDGETS/AeroGrid (creating WIDGETS if absent), then verifies written content.
  * Failure can leave an incomplete installation; no backup or rollback. Downgrades require opt-in.
- * Caller must serialize writes; progress receives (text, completed, total), with null counts
- * while writing because overlapping writes finish in bursts.
+ * Caller must serialize writes; progress receives (text, completed, total).
  */
 export async function replaceWidget(root, prepared, progress = () => {}, { allowDowngrade = false } = {}) {
   if (!preparedPackages.has(prepared)) throw new Error("Download and validate a complete installation package first.");
@@ -567,6 +566,7 @@ export async function replaceWidget(root, prepared, progress = () => {}, { allow
       while (!failure && next < total) {
         const index = next++;
         const file = prepared.files[index];
+        progress(`Writing WIDGETS/AeroGrid/${file.path}`, done, total);
         try {
           await writeFile(parents[index], file.path.split("/").at(-1), file.bytes);
         } catch (error) {
@@ -574,11 +574,8 @@ export async function replaceWidget(root, prepared, progress = () => {}, { allow
           return;
         }
         done++;
-        progress(`Writing files (${done} of ${total})`, null, null);
       }
     };
-    stage = "Writing WIDGETS/AeroGrid";
-    progress(`Writing files (0 of ${total})`, null, null);
     await Promise.all(Array.from({ length: Math.min(writePolicy.concurrency, total) }, worker));
     if (failure) {
       stage = `Writing WIDGETS/AeroGrid/${failure.path}`;
