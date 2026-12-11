@@ -197,7 +197,82 @@ local invalidChannel = string.gsub(saved, "source: ch%(2%)", "source: ch(32)")
 assert(not import(invalidChannel).flight, "out-of-range channels require manual settings")
 local missingKind = string.gsub(saved, "type: Source", "unused: Source")
 assert(not pcall(import, missingKind), "options without a type are rejected")
+
+-- Flights 1.6 stores a switch, not a trigger, in option 0; option 7 is Auto debug.
+local older = [[
+topbarData:
+   zones:
+      0:
+         widgetName: Flights
+         widgetData:
+            options:
+               0:
+                  type: Unsigned
+                  value:
+                     unsignedValue: 18
+               1:
+                  type: Source
+                  value:
+                     source: ch(2)
+               2:
+                  type: Bool
+                  value:
+                     boolValue: 0
+               4:
+                  type: Signed
+                  value:
+                     signedValue: 30
+               5:
+                  type: Bool
+                  value:
+                     boolValue: 1
+               6:
+                  type: Bool
+                  value:
+                     boolValue: 1
+               7:
+                  type: Bool
+                  value:
+                     boolValue: 1
+]]
+precision[7] = 1
+result = import(older)
+assert(result.count == 123 and result.armed == "SFv", "older switch options import without trigger validation")
+assert(result.flight.motorSource == "ch3" and result.flight.minFlightDuration == 30)
+assert(result.flight.requireReceiver and result.notice, "older telemetry requirement is imported")
+local noDebug, debugChanges = string.gsub(older, "boolValue: 1\n$", "boolValue: 0\n")
+assert(debugChanges == 1)
+assert(result.count == import(noDebug).count, "older Auto debug never selects combined GV8:GV9")
+local function alongsideOlder(model)
+    local zone, changes = string.gsub(model, "^topbarData:\n   zones:\n      0:", "      1:")
+    assert(changes == 1)
+    return import(older .. zone)
+end
+assert(alongsideOlder(noDebug).count == 123, "older widgets can differ in Auto debug")
+local noSounds, soundChanges = string.gsub(older, "(5:\n +type: Bool\n +value:\n +boolValue:) 1", "%1 0")
+assert(soundChanges == 1 and alongsideOlder(noSounds).count == 123, "older widgets can differ in Enable sounds")
+precision[7] = nil
+local noTelemetry = string.gsub(older, "(6:\n +type: Bool\n +value:\n +boolValue:) 1", "%1 0")
+assert(import(noTelemetry).flight.requireReceiver == false, "older telemetry-off settings remain off")
+local ok, conflict = pcall(alongsideOlder, noTelemetry)
+assert(not ok and string.find(conflict, "Conflicting Flights widgets", 1, true))
+local heli = string.gsub(older, "(2:\n +type: Bool\n +value:\n +boolValue:) 0", "%1 1")
+result = import(heli)
+assert(result.count == 123 and not result.flight and not result.armed and result.notice)
+local olderInverted = string.gsub(older, "unsignedValue: 18", "unsignedValue: 4294967255")
+assert(import(olderInverted).armed == "!L01", "older unsigned inverted switches are decoded")
+local olderSigned =
+    string.gsub(older, "type: Unsigned(\n +value:\n +)unsignedValue: 18", "type: Signed%1signedValue: -41")
+assert(import(olderSigned).armed == "!L01", "older signed inverted switches are decoded")
+result = import(older, true)
+assert(result.count == 123 and not result.flight and not result.armed, "older imports preserve AeroGrid settings")
+local invalidBoolean = string.gsub(older, "(2:\n +type: Bool\n +value:\n +boolValue:) 0", "%1 2")
+assert(not pcall(import, invalidBoolean), "malformed older widget options are rejected")
+assert(not pcall(import, top .. widget(true, true, 8)), "unknown modern triggers remain rejected")
 sfDown = 7
+local matchingSwitch = string.gsub(older, "unsignedValue: 18", "unsignedValue: 7")
+result = import(matchingSwitch)
+assert(result.count == 123 and result.armed == "SFv", "switch values inside the trigger range remain switches")
 
 local long = string.rep("   unrelated: value\n", 600) .. top .. widget(true, true)
 assert(import("header:\n" .. long).count == 4123, "large models are scanned in bounded chunks")

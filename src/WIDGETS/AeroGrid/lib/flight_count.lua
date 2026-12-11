@@ -108,9 +108,15 @@ local function option(widget, index, kind, other)
     return entry.value
 end
 
+local function booleanOption(widget, index)
+    local value = option(widget, index, "Bool")
+    assert(value == true or value == false or value == 0 or value == 1, "Invalid Flights boolean option")
+    return value == true or value == 1
+end
+
 -- EdgeTX saves the switch option through its unsigned union member, so negative switches wrap.
-local function switchOption(widget)
-    local index = option(widget, 1, "Signed", "Unsigned")
+local function switchOption(widget, position)
+    local index = option(widget, position, "Signed", "Unsigned")
     if type(index) == "number" and index > 2147483647 then
         index = index - 4294967296
     end
@@ -149,10 +155,11 @@ local function switchName(env, index)
     end
 end
 
-local function settings(job, widget, modern)
+local function settings(job, widget, format)
     local values, arm = {}, nil
+    local modern = format == "trigger"
     local trigger = modern and option(widget, 0, "Unsigned") or 1
-    if trigger ~= 1 and trigger ~= 2 then
+    if trigger ~= 1 and trigger ~= 2 or format == "switch" and booleanOption(widget, 2) then
         return nil, nil, "Flights count imported; choose AeroGrid arming and detection settings for this trigger type."
     end
     local motor = option(widget, modern and 2 or 1, "Source")
@@ -160,13 +167,16 @@ local function settings(job, widget, modern)
     if channel and channel >= 1 and channel <= 32 then
         values.motorSource = "ch" .. channel
     end
-    local duration = option(widget, modern and 4 or 2, "Signed", "Unsigned")
+    local duration = option(widget, format == "source" and 2 or 4, "Signed", "Unsigned")
     if type(duration) == "number" and duration ~= 0 and math.abs(duration) <= 3600 then
         values.minFlightDuration = math.abs(duration)
     end
     values.requireReceiver = trigger == 1
-    if modern then
-        local index = switchOption(widget)
+    if format == "switch" then
+        values.requireReceiver = booleanOption(widget, 6)
+    end
+    if format ~= "source" then
+        local index = switchOption(widget, modern and 1 or 0)
         if type(index) == "number" and index ~= 0 then
             arm = switchName(job.env, index)
         end
@@ -235,25 +245,31 @@ function count.step(job)
     if not widget then
         return true, { count = job.legacy and count.external(job.env, false) or 0 }
     end
-    local modern = widget[0] and widget[0].kind == "Unsigned"
+    local format = "trigger"
     local combined = false
-    if modern then
-        local trigger = option(widget, 0, "Unsigned")
-        assert(type(trigger) == "number" and trigger >= 1 and trigger <= 7, "Unrecognized Flights trigger")
-        switchOption(widget)
-        option(widget, 2, "Source")
-        if widget[7] then
-            local enabled = option(widget, 7, "Bool")
-            assert(enabled == true or enabled == false or enabled == 0 or enabled == 1, "Invalid Flights GV8 option")
-            combined = enabled == true or enabled == 1
-        end
-    else
+    if widget[0] and widget[0].kind == "Source" then
+        format = "source"
         option(widget, 0, "Source")
         option(widget, 1, "Source")
         option(widget, 2, "Signed")
+    elseif widget[1] and widget[1].kind == "Source" then
+        format = "switch"
+        option(widget, 0, "Signed", "Unsigned")
+        option(widget, 1, "Source")
+        booleanOption(widget, 2)
+    else
+        local trigger = option(widget, 0, "Unsigned")
+        assert(type(trigger) == "number" and trigger >= 1 and trigger <= 7, "Unrecognized Flights trigger")
+        option(widget, 1, "Signed", "Unsigned")
+        option(widget, 2, "Source")
+        if widget[7] then
+            combined = booleanOption(widget, 7)
+        end
     end
     for index = 2, #job.widgets do
-        for key = 0, 7 do
+        -- The switch layout's color, sounds and debug options do not affect migration.
+        local keys = format == "switch" and { 0, 1, 2, 4, 6 } or { 0, 1, 2, 3, 4, 5, 6, 7 }
+        for _, key in ipairs(keys) do
             local a, b = widget[key], job.widgets[index][key]
             assert(
                 (not a and not b) or a and b and a.kind == b.kind and a.value == b.value,
@@ -263,7 +279,7 @@ function count.step(job)
     end
     local result = { count = count.external(job.env, combined) }
     if not job.legacy then
-        local ok, flight, arm, notice = pcall(settings, job, widget, modern)
+        local ok, flight, arm, notice = pcall(settings, job, widget, format)
         if ok then
             result.flight, result.armed, result.notice = flight, arm, notice
         else

@@ -72,7 +72,8 @@ It keeps counting even when you display an external total.
 | **Flight count source** | AeroGrid | Show AeroGrid's total, **GV9** in flight mode 0, or **GV8:GV9** (`GV8 × 1000 + GV9`) in flight mode 0. External GVs must have precision 0 and values from 0 to 999. |
 
 On first setup, AeroGrid imports the total from a recognized **Flights** widget
-configured on the model's saved screens or top bar. It also imports compatible
+configured on the model's saved screens or top bar, including older versions
+without a **Type** setting. It also imports compatible
 arming and detection settings if AeroGrid has none; review Model settings,
 especially for non-plane detection modes. Existing AeroGrid users retain their
 previous GV9 total. Without an existing counter, the total starts at zero.
