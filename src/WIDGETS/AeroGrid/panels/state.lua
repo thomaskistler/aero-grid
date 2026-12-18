@@ -225,7 +225,7 @@ end
 function statePanel.apply(context, drawn)
     local primitives, builder, area = context.primitives, context.themeBuilder, context.area
     local presentation = context.state(drawn.state, context.settings.accent)
-    if drawn.state == "warning" or drawn.state == "critical" then
+    if drawn.state == "active" or drawn.state == "warning" or drawn.state == "critical" then
         presentation.badge = nil
     end
     context.text, context.stateName = drawn.text, drawn.state
