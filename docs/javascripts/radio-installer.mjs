@@ -10,12 +10,38 @@ const MAX_FILE = 2 * 1024 * 1024;
 const MAX_ARCHIVE = 16 * 1024 * 1024;
 const preparedPackages = new WeakSet();
 
+const BRANCH_SLUG = "(?=[a-z0-9-]*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*";
+const BRANCH_VERSION = new RegExp(`^\\d+\\.\\d+\\.\\d+-branch\\.(${BRANCH_SLUG})\\.[1-9]\\d*\\+[a-f0-9]{8}$`);
+const BRANCH_TAG = new RegExp(`^branch-(${BRANCH_SLUG})$`);
+
+/** Returns the branch identifier of a branch build version, or null. */
+export function branchOf(version) {
+  return typeof version === "string" ? BRANCH_VERSION.exec(version)?.[1] ?? null : null;
+}
+
+/** True for the rolling developer build and temporary branch builds. */
 export function isDeveloperVersion(version) {
-  return typeof version === "string" && /^\d+\.\d+\.\d+-dev\.[1-9]\d*\+(?:[a-f0-9]{8}|g[a-f0-9]{40})$/.test(version);
+  return typeof version === "string"
+    && (/^\d+\.\d+\.\d+-dev\.[1-9]\d*\+(?:[a-f0-9]{8}|g[a-f0-9]{40})$/.test(version) || branchOf(version) !== null);
 }
 
 function releaseTag(version) {
-  return isDeveloperVersion(version) ? "dev" : `v${version}`;
+  const branch = branchOf(version);
+  return branch ? `branch-${branch}` : isDeveloperVersion(version) ? "dev" : `v${version}`;
+}
+
+/** Folder and archive identifier on the installer site and GitHub release. */
+function releaseFolder(version) {
+  return isDeveloperVersion(version) ? releaseTag(version) : version;
+}
+
+function buildTitle(version) {
+  return `AeroGrid ${version} (${branchOf(version) ? "branch" : "developer"} build)`;
+}
+
+function buildName(version) {
+  const branch = branchOf(version);
+  return branch ? `AeroGrid ${branch} branch build` : "AeroGrid developer build";
 }
 
 class HttpError extends Error {
@@ -40,7 +66,7 @@ export async function sha256(bytes) {
 
 /** Maps { present, version } and a target version to { enabled, label }. */
 export function actionFor(widget, latest) {
-  const target = isDeveloperVersion(latest) ? "AeroGrid developer build" : `AeroGrid v${latest}`;
+  const target = isDeveloperVersion(latest) ? buildName(latest) : `AeroGrid v${latest}`;
   if (!widget.present) return { enabled: true, label: `Install ${target}` };
   if (!widget.version) return { enabled: true, label: `Update to ${target}` };
   const comparison = compareVersions(widget.version, latest);
@@ -183,11 +209,11 @@ function validateRelease(manifest, release) {
   const tag = releaseTag(manifest.version);
   if (release.draft !== false || release.prerelease !== developer
       || release.tag_name !== tag
-      || (developer && release.name !== `AeroGrid ${manifest.version} (developer build)`)) {
-    if (developer) throw new Error("The developer build changed or is not available on this site yet. Reload after publication.");
+      || (developer && release.name !== buildTitle(manifest.version))) {
+    if (developer) throw new Error(`The ${branchOf(manifest.version) ? "branch" : "developer"} build changed or is not available on this site yet. Reload after publication.`);
     throw new Error("The selected stable release is not available on this site yet. Reload after publication.");
   }
-  const archive = `AeroGrid-${developer ? "dev" : manifest.version}.zip`;
+  const archive = `AeroGrid-${releaseFolder(manifest.version)}.zip`;
   for (const name of [archive, `${archive}.sha256`]) {
     if (!release.assets?.some((asset) => asset.name === name
         && asset.browser_download_url === `${RELEASE_ROOT}/download/${tag}/${name}`)) {
@@ -203,7 +229,7 @@ export async function loadRelease(base, version, fetcher = globalThis.fetch) {
     throw new Error("Invalid selected release version.");
   }
   const [manifest, release] = await Promise.all([
-    fetchJSON(new URL(`releases/${isDeveloperVersion(version) ? "dev" : version}/manifest.json`, base), fetcher),
+    fetchJSON(new URL(`releases/${releaseFolder(version)}/manifest.json`, base), fetcher),
     fetchJSON(`${RELEASES_API}/tags/${releaseTag(version)}`, fetcher),
   ]);
   if (manifest.version !== version) throw new Error("Selected release version does not match its manifest.");
@@ -244,16 +270,18 @@ export async function loadCatalog(base, fetcher = globalThis.fetch) {
     if (!Array.isArray(batch) || batch.length > 100) throw new Error("Invalid GitHub release list.");
     for (const release of batch) {
       if (release?.draft !== false) continue;
-      const developer = release.tag_name === "dev" && release.prerelease === true;
-      const version = developer ? release.name?.match(/^AeroGrid (.+) \(developer build\)$/)?.[1]
+      const developer = (release.tag_name === "dev" || BRANCH_TAG.test(release.tag_name ?? ""))
+        && release.prerelease === true;
+      const version = developer ? release.name?.match(/^AeroGrid (.+) \((?:developer|branch) build\)$/)?.[1]
         : release.tag_name?.replace(/^v/, "");
-      if (developer ? !isDeveloperVersion(version)
+      if (developer ? !isDeveloperVersion(version) || releaseTag(version) !== release.tag_name
+          || release.name !== buildTitle(version)
         : release.prerelease !== false || !/^\d+\.\d+\.\d+$/.test(version)) continue;
       if (!parseVersion(version)) continue;
       if (versions.has(version)) throw new Error("Duplicate GitHub release version.");
       versions.add(version);
       const prepared = catalog.releases.find((entry) => entry.version === version);
-      const archive = `AeroGrid-${developer ? "dev" : version}.zip`;
+      const archive = `AeroGrid-${releaseFolder(version)}.zip`;
       const hasAssets = [archive, `${archive}.sha256`].every((name) =>
         release.assets?.some((asset) => asset.name === name
           && asset.browser_download_url === `${RELEASE_ROOT}/download/${releaseTag(version)}/${name}`));
@@ -273,7 +301,9 @@ export async function loadCatalog(base, fetcher = globalThis.fetch) {
   if (!published.some((entry) => !isDeveloperVersion(entry.version))) {
     throw new Error("No published stable GitHub releases are available.");
   }
-  published.sort((left, right) => Number(isDeveloperVersion(left.version)) - Number(isDeveloperVersion(right.version))
+  const rank = (version) => (branchOf(version) ? 2 : isDeveloperVersion(version) ? 1 : 0);
+  published.sort((left, right) => rank(left.version) - rank(right.version)
+    || (branchOf(left.version) ?? "").localeCompare(branchOf(right.version) ?? "")
     || compareVersions(right.version, left.version));
   return { schema: 1, latest: published[0].version, releases: published };
 }
@@ -326,7 +356,7 @@ async function extract(entry, size) {
 export async function preparePackage(manifest, base, progress, fetcher = globalThis.fetch) {
   // Detach from caller-owned metadata before network waits or destructive operations.
   const pinned = validateManifest(structuredClone(manifest));
-  const folder = isDeveloperVersion(pinned.version) ? "dev" : pinned.version;
+  const folder = releaseFolder(pinned.version);
   const name = `AeroGrid-${folder}.zip`;
   const label = `Downloading ${name}`;
   progress(label, 0, 0);

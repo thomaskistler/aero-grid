@@ -66,6 +66,11 @@ class ReleaseVersionTests(unittest.TestCase):
                          ({"0.1.0": "v0.1.0"}, "0.1.0"))
         with self.assertRaises(ValueError):
             docs_versions.release_versions([release("0.1.0"), {**developer, "prerelease": False}], release("0.1.0"))
+        branch = {"tag_name": "branch-feature", "draft": False, "prerelease": True}
+        self.assertEqual(docs_versions.release_versions([release("0.1.0"), branch], release("0.1.0")),
+                         ({"0.1.0": "v0.1.0"}, "0.1.0"))
+        with self.assertRaises(ValueError):
+            docs_versions.release_versions([release("0.1.0"), {**branch, "prerelease": False}], release("0.1.0"))
 
     def test_existing_installer_pages_get_current_picker_and_modules(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -286,6 +291,19 @@ class VersionedDocumentationTests(unittest.TestCase):
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
         picker.focus()
         self.assertTrue(picker.evaluate("node => node === document.activeElement"))
+
+    def test_export_only_publishes_existing_snapshots_without_rebuilding_main(self):
+        head = self.git("rev-parse", "gh-pages")
+        index = self.repo / "docs/index.md"
+        original = index.read_text()
+        self.addCleanup(index.write_text, original)
+        index.write_text("# Not published\n")
+        output = Path(self.temp.name) / "exported-site"
+        docs_versions.export_published(self.repo, "gh-pages", self.releases, release("0.2.0"), output)
+        self.assertEqual(self.git("rev-parse", "gh-pages"), head)
+        self.assertEqual((output / "main/index.html").read_text(),
+                         (self.site / "aero-grid/main/index.html").read_text())
+        self.assertNotIn("Not published", (output / "main/index.html").read_text())
 
     def test_republication_preserves_snapshots_and_uses_the_latest_stable_endpoint(self):
         before = self.git("rev-parse", "gh-pages:0.2.0")

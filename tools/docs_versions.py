@@ -146,7 +146,8 @@ def release_versions(releases, latest):
         if release["draft"]:
             continue
         tag = release["tag_name"]
-        if tag == "dev" and release["prerelease"] is True:
+        # Developer and branch builds use main's documentation, not a version snapshot.
+        if (tag == "dev" or tag.startswith("branch-")) and release["prerelease"] is True:
             continue
         version = tag.removeprefix("v")
         if tag != f"v{version}" or not VERSION.fullmatch(version):
@@ -254,17 +255,26 @@ def publish(repo, branch, releases, latest, output):
     export_site(repo, branch, output, latest_version)
 
 
+def export_published(repo, branch, releases, latest, output):
+    """Exports the documentation snapshots already on the branch without building or committing."""
+    _, latest_version = release_versions(releases, latest)
+    export_site(repo, branch, output, latest_version)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--branch", default="gh-pages")
     parser.add_argument("--output", type=Path, default=ROOT / "build/pages")
+    parser.add_argument("--export-only", action="store_true",
+                        help="Export the published snapshots unchanged instead of rebuilding main")
     args = parser.parse_args()
     repository = "thomaskistler/aero-grid"
     batches = json.loads(run(ROOT, "gh", "api", "--paginate", "--slurp",
                              f"repos/{repository}/releases?per_page=100"))
     latest = json.loads(run(ROOT, "gh", "api", f"repos/{repository}/releases/latest"))
-    publish(ROOT, args.branch, [release for batch in batches for release in batch],
-            latest, args.output.resolve())
+    action = export_published if args.export_only else publish
+    action(ROOT, args.branch, [release for batch in batches for release in batch],
+           latest, args.output.resolve())
 
 
 if __name__ == "__main__":

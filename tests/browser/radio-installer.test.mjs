@@ -7,7 +7,7 @@ import {
   parseRadioMetadata, parseVersion, radioHardware, radioCompatibility, RadioStorage,
 } from "../../docs/javascripts/radio-storage.mjs";
 import {
-  actionFor, ContentMismatchError, isDeveloperVersion, loadCatalog, loadRelease, preparePackage,
+  actionFor, branchOf, ContentMismatchError, isDeveloperVersion, loadCatalog, loadRelease, preparePackage,
   downloadPolicy, replaceWidget, sha256, validateManifest, verifyInstalled, writePolicy,
 } from "../../docs/javascripts/radio-installer.mjs";
 
@@ -77,6 +77,61 @@ test("developer releases stay separate from latest stable and verify their pinne
   developer.prerelease = true;
   developer.draft = true;
   assert.equal((await loadCatalog(base, fetcher)).releases.length, 1);
+});
+
+test("branch builds are developer releases under their own tag and vanish when unpublished", async () => {
+  const fixtureRelease = await releaseFixture();
+  const version = "0.4.0-branch.grid-8x8.7+bbbbbbbb";
+  const tag = "branch-grid-8x8";
+  assert.equal(branchOf(version), "grid-8x8");
+  assert.equal(isDeveloperVersion(version), true);
+  for (const invalid of ["0.4.0-branch.8.7+bbbbbbbb", "0.4.0-branch.Grid.7+bbbbbbbb",
+    "0.4.0-branch.grid-.7+bbbbbbbb", "0.4.0-branch.grid.7+g" + "b".repeat(40)]) {
+    assert.equal(isDeveloperVersion(invalid), false, invalid);
+  }
+  const manifest = structuredClone(fixtureRelease.manifest);
+  manifest.version = version;
+  manifest.release = `https://github.com/thomaskistler/aero-grid/releases/tag/${tag}`;
+  const branchPackage = await releasePackage({
+    ...fixtureRelease.content,
+    "lib/package.lua": encoder.encode(`return {\n version = "${version}",\n}`),
+  });
+  manifest.archiveSha256 = branchPackage.archiveSha256;
+  manifest.files = branchPackage.files;
+  const archive = `AeroGrid-${tag}.zip`;
+  const branch = {
+    tag_name: tag, name: `AeroGrid ${version} (branch build)`, draft: false, prerelease: true,
+    assets: [archive, `${archive}.sha256`].map((name) => ({
+      name, browser_download_url: `https://github.com/thomaskistler/aero-grid/releases/download/${tag}/${name}`,
+    })),
+  };
+  const mislabeled = { ...branch, tag_name: "branch-other" };
+  const catalog = { schema: 1, releases: [
+    { version: "0.4.0", release: fixtureRelease.manifest.release, name: "Stable", available: true, reason: null },
+    { version, release: manifest.release, name: branch.name, available: true, reason: null },
+  ] };
+  let listed = [branch, mislabeled, fixtureRelease.release];
+  const fetcher = async (url) => {
+    const address = String(url);
+    if (address.endsWith("/releases.json")) return Response.json(catalog);
+    if (address.endsWith(`/tags/${tag}`)) return Response.json(branch);
+    if (address.includes("?per_page")) return Response.json(listed);
+    if (address.endsWith(`/releases/${tag}/manifest.json`)) return Response.json(manifest);
+    if (address.endsWith(`/releases/${tag}/${archive}`)) return new Response(branchPackage.archive);
+    return fixtureRelease.fetcher(url);
+  };
+  const loaded = await loadCatalog(base, fetcher);
+  assert.equal(loaded.latest, "0.4.0");
+  assert.deepEqual(loaded.releases.map((item) => [item.version, item.available]), [["0.4.0", true], [version, true]]);
+  assert.equal(actionFor({ present: false }, version).label, "Install AeroGrid grid-8x8 branch build");
+  assert.deepEqual(await loadRelease(base, version, fetcher), manifest);
+  const root = await fixture("absent");
+  await replaceWidget(root, await preparePackage(manifest, base, () => {}, fetcher));
+  assert.equal((await inspectWidget(root)).version, version);
+  branch.name = `AeroGrid ${version} (developer build)`;
+  await assert.rejects(loadRelease(base, version, fetcher), /branch build changed/);
+  listed = [fixtureRelease.release];
+  assert.deepEqual((await loadCatalog(base, fetcher)).releases.map((item) => item.version), ["0.4.0"]);
 });
 
 test("compatibility requires known color hardware and stable EdgeTX 2.11.0 or later", () => {

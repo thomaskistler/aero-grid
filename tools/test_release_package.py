@@ -36,6 +36,26 @@ class ReleaseTests(unittest.TestCase):
                     release.package(source, output, build)
         self.assertEqual((source / "lib/package.lua").read_bytes(), original)
 
+    def test_branch_package_names_archive_and_version_after_branch(self):
+        source = release.ROOT / "src/WIDGETS/AeroGrid"
+        commit = "0fe9d3d98b7dfc010d056673daad1c2b06bb8845"
+        base = release.version(source).split("-")[0]
+        with tempfile.TemporaryDirectory() as directory:
+            path = release.package(source, Path(directory), f"7.{commit}", "thomas/Flexible_Grid--sizes")
+            self.assertEqual(path.name, "AeroGrid-branch-thomas-flexible-grid-sizes.zip")
+            with zipfile.ZipFile(path) as bundle:
+                metadata = bundle.read("WIDGETS/AeroGrid/lib/package.lua").decode()
+            self.assertIn(f'version = "{base}-branch.thomas-flexible-grid-sizes.7+0fe9d3d9"', metadata)
+            self.assertTrue(path.with_name(path.name + ".sha256").read_text().endswith(f"  {path.name}\n"))
+        self.assertEqual(release.build_metadata("1.2.3-rc.1", f"7.{commit}", "a" * 39 + "/b"),
+                         ("branch-" + "a" * 39, f"1.2.3-branch.{'a' * 39}.7+0fe9d3d9",
+                          f"AeroGrid-branch-{'a' * 39}.zip"))
+        for branch, message in (("main", "main"), ("123/456", "letter"), ("--", "letter")):
+            with self.subTest(branch=branch), self.assertRaisesRegex(ValueError, message):
+                release.build_metadata("1.2.3", f"7.{commit}", branch)
+        with self.assertRaisesRegex(ValueError, "Developer build"):
+            release.build_metadata("1.2.3", None, "feature")
+
     def test_package_contents_and_reproducibility(self):
         source = release.ROOT / "src/WIDGETS/AeroGrid"
         with tempfile.TemporaryDirectory() as directory:
