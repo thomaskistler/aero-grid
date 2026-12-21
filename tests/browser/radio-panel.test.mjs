@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import vm from "node:vm";
-import { actionFor, ContentMismatchError, isDeveloperVersion } from "../../docs/javascripts/radio-installer.mjs";
+import { actionFor, branchOf, ContentMismatchError, isDeveloperVersion } from "../../docs/javascripts/radio-installer.mjs";
 import { compareVersions, radioCompatibility, radioHardware } from "../../docs/javascripts/radio-storage.mjs";
 
 const source = (await readFile(new URL("../../docs/javascripts/radio-panel.mjs", import.meta.url), "utf8"))
@@ -80,7 +80,7 @@ async function panel({ gtag, allowInstallation = false, downloadError, writeErro
   const requestedBases = [];
   vm.runInNewContext(source, {
     document, window: { isSecureContext: true, showDirectoryPicker() {}, addEventListener() {}, gtag },
-    radioStorage, actionFor, ContentMismatchError, isDeveloperVersion, compareVersions, radioCompatibility, radioHardware, HTMLInputElement,
+    radioStorage, actionFor, branchOf, ContentMismatchError, isDeveloperVersion, compareVersions, radioCompatibility, radioHardware, HTMLInputElement,
     structuredClone, URL, console, queueMicrotask, DecompressionStream, location: { href: docsURL },
     loadCatalog: async (base) => {
       requestedBases.push(base.href);
@@ -148,6 +148,25 @@ test("developer builds require checkbox opt-in, warn before installation, and re
   assert.equal(ui.element("developer-warning").textContent, "");
   await ui.element("releases").dispatch("change", { target: developer });
   assert.equal(ui.element("latest").textContent, "v1.0.0 - latest");
+});
+
+test("branch builds are hidden behind the developer checkbox and labeled with their branch", async () => {
+  const version = "1.0.0-branch.grid-8x8.7+bbbbbbbb";
+  const ui = await panel({
+    openConfirmation: false, allowInstallation: true,
+    extraReleases: [{ version, available: true, name: "Branch build" }],
+  });
+  const rows = () => ui.element("releases").children;
+  assert.equal(rows().length, 1);
+  ui.element("developer-releases").checked = true;
+  await ui.element("developer-releases").dispatch("change");
+  const branch = rows()[1].children[0].children[0];
+  assert.equal(branch.value, version);
+  await ui.element("releases").dispatch("change", { target: branch });
+  assert.equal(ui.element("latest").textContent, `v${version} - grid-8x8 branch build`);
+  assert.match(ui.element("developer-warning").textContent, /^BRANCH BUILD: unmerged changes/);
+  await ui.element("install").dispatch("click");
+  assert.match(ui.element("confirm-description").textContent, /BRANCH BUILD/);
 });
 
 for (const [name, differences, fileDescriptions] of [

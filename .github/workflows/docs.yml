@@ -31,6 +31,11 @@ on:
       - tools/test_docs_versions.py
       - .github/workflows/docs.yml
   workflow_dispatch:
+    inputs:
+      installer_only:
+        description: Refresh only the installer releases and keep the published documentation unchanged
+        type: boolean
+        default: false
   release:
     types: [published]
   workflow_run:
@@ -83,6 +88,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      INSTALLER_ONLY: ${{ inputs.installer_only == true || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'branch-')) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,14 +110,21 @@ jobs:
             git branch gh-pages origin/gh-pages
           fi
       - name: Build missing releases and update main
+        if: env.INSTALLER_ONLY != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python tools/docs_versions.py --output build/pages
+      - name: Export published documentation unchanged
+        if: env.INSTALLER_ONLY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/docs_versions.py --export-only --output build/pages
       - name: Publish validated browser installer assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: python tools/installer_assets.py --output build/pages/installer
       - name: Save documentation snapshots
+        if: env.INSTALLER_ONLY != 'true'
         run: git push origin gh-pages
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

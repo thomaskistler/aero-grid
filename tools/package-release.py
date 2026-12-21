@@ -39,13 +39,33 @@ def version(source):
     return matches[0]
 
 
-def package(source, output, developer_build=None):
+def branch_slug(branch):
+    """Maps a Git branch name to the identifier used in its release tag, version, and archive name."""
+    if branch == "main":
+        raise ValueError("Branch builds are not available for main; use the developer release")
+    slug = re.sub(r"[^a-z0-9]+", "-", branch.lower()).strip("-")[:40].rstrip("-")
+    if not re.search(r"[a-z]", slug):
+        raise ValueError("Branch name must contain a letter")
+    return slug
+
+
+def build_metadata(base, developer_build, branch=None):
+    """Returns (tag, version, archive name) for a developer or branch build."""
+    if not re.fullmatch(r"[1-9]\d*\.[a-f0-9]{40}", developer_build or ""):
+        raise ValueError("Developer build must be RUN_NUMBER.COMMIT_SHA (40 lowercase hex digits)")
+    run, commit = developer_build.split(".")
+    base = base.split("-")[0]
+    if branch is None:
+        return "dev", f"{base}-dev.{run}+{commit[:8]}", "AeroGrid-dev.zip"
+    slug = branch_slug(branch)
+    return f"branch-{slug}", f"{base}-branch.{slug}.{run}+{commit[:8]}", f"AeroGrid-branch-{slug}.zip"
+
+
+def package(source, output, developer_build=None, branch=None):
     release = version(source)
-    if developer_build is not None:
-        if not re.fullmatch(r"[1-9]\d*\.[a-f0-9]{40}", developer_build):
-            raise ValueError("Developer build must be RUN_NUMBER.COMMIT_SHA (40 lowercase hex digits)")
-        run, commit = developer_build.split(".")
-        release = f"{release.split('-')[0]}-dev.{run}+{commit[:8]}"
+    archive_name = f"AeroGrid-{release}.zip"
+    if developer_build is not None or branch is not None:
+        _, release, archive_name = build_metadata(release, developer_build, branch)
     for name in LAYOUTS:
         if not (source / "layouts" / name).is_file():
             raise ValueError(f"Missing bundled layout: {name}")
@@ -77,7 +97,7 @@ def package(source, output, developer_build=None):
     if not (source / "main.lua").is_file():
         raise ValueError("Missing widget main.lua")
     output.mkdir(parents=True, exist_ok=True)
-    archive = output / ("AeroGrid-dev.zip" if developer_build else f"AeroGrid-{release}.zip")
+    archive = output / archive_name
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         for path, relative in files:
             entry = zipfile.ZipInfo("WIDGETS/AeroGrid/" + relative.as_posix(), (1980, 1, 1, 0, 0, 0))
@@ -102,10 +122,18 @@ def main():
     parser.add_argument("--version-only", action="store_true")
     parser.add_argument("--output", type=Path, default=ROOT / "build/release")
     parser.add_argument("--developer-build", help="Stamp the archive with RUN_NUMBER.COMMIT_SHA")
+    parser.add_argument("--branch", help="Build a branch release for this Git branch (needs --developer-build)")
+    parser.add_argument("--metadata", action="store_true",
+                        help="Print the build's release tag and version instead of packaging")
     args = parser.parse_args()
     try:
         source = ROOT / "src/WIDGETS/AeroGrid"
-        print(version(source) if args.version_only else package(source, args.output, args.developer_build))
+        if args.version_only:
+            print(version(source))
+        elif args.metadata:
+            print(*build_metadata(version(source), args.developer_build, args.branch)[:2], sep="\t")
+        else:
+            print(package(source, args.output, args.developer_build, args.branch))
     except (ValueError, OSError) as error:
         parser.error(str(error))
 
