@@ -326,6 +326,9 @@ assert(worst < 18500, "pill callback exceeded budget: " .. worst)
 runtime.byId.debrief = realDebrief
 
 local light = fixture.createLoaded(nil, { Layout = "review-navigation", Theme = "modern-light" }, nil, definition)
+fixture.pumpUntil(light, function(host)
+    return not host.debriefDerivePending
+end, 200, 5)
 local lightResult = makeResult("Light")
 light.serviceRuntime.byId.debrief = {
     result = function()

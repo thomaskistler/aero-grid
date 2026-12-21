@@ -172,7 +172,7 @@ run("save", function()
         and not context.reloadState
         and not context.debriefDerivePending
         and not context.editorRestore
-end, 800)
+end, 1000)
 assert(#context.errors == 0, table.concat(context.errors, "\n"))
 assert(context.document.panels[33].config.accent == "green", "the save kept the edit")
 run("repaint", function()

@@ -601,7 +601,10 @@ function module.new(dependencies)
         end
 
         if not resumed then
-            context.editorModule.setDebriefDerived(session, context.debriefGenerated)
+            -- A debrief still being derived after the load counts as derived:
+            -- the debrief page derives it from the draft itself.
+            local deriving = context.debriefDerivePending ~= nil and session.draft.debrief == nil
+            context.editorModule.setDebriefDerived(session, context.debriefGenerated or deriving)
         end
         context.editorSession = session
         session.debriefMode = debrief

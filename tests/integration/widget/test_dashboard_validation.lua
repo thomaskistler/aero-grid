@@ -308,7 +308,10 @@ local function testDebriefErrorsAreNotices()
     })
     local bare = createLoaded({ x = 0, y = 0, w = 480, h = 272 }, DEFAULT_OPTIONS, makeWidget("no-debrief", battery))
     assertEqual(#bare.errors, 0, table.concat(bare.errors, "\n"))
-    -- A layout that has never had a debrief derives one from its panels.
+    -- A layout that has never had a debrief derives one from its panels after the load.
+    fixture.pumpUntil(bare, function(host)
+        return not host.debriefDerivePending
+    end, 200, 5)
     assert(bare.debriefGenerated, "a layout without a debrief section must derive one")
     assertEqual(#bare.document.debrief.tiles, 1)
     assertEqual(bare.document.debrief.tiles[1].title, "RX battery")
@@ -324,6 +327,9 @@ local function testDebriefErrorsAreNotices()
         DEFAULT_OPTIONS,
         makeWidget("bad-debrief", "version: 5\ngrid:\n  columns: 4\n  rows: 4\npanels: []\ndebrief: invalid\n")
     )
+    fixture.pumpUntil(malformed, function(host)
+        return not host.debriefDerivePending
+    end, 200, 5)
     assert(malformed.debriefGenerated and #malformed.document.debrief.tiles == 0)
     assertEqual(#malformed.errors, 0)
     local badNotice = false
@@ -352,6 +358,9 @@ local function testDebriefErrorsAreNotices()
         )
     )
     assertEqual(#owned.errors, 0, table.concat(owned.errors, "\n"))
+    fixture.pumpUntil(owned, function(host)
+        return not host.debriefDerivePending
+    end, 200, 5)
     local derived = owned.document.debrief.tiles
     assertEqual(#derived, 2)
     assertEqual(derived[1].series[1].statistic, "min", "the threshold owner judges Curr as falling")
@@ -386,6 +395,9 @@ local function testDebriefErrorsAreNotices()
         { Layout = "Default", Theme = "modern-dark" },
         switching
     )
+    fixture.pumpUntil(reloaded, function(host)
+        return not host.debriefDerivePending
+    end, 200, 5)
     assert(reloaded.debriefGenerated and reloaded.derivedDebrief)
     definition.update(reloaded, { Layout = "Own", Theme = "modern-dark" })
     pump(reloaded, 300)

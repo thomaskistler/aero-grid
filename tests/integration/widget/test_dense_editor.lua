@@ -122,7 +122,7 @@ do
         return nil
     end
     definition.refresh = function(context, ...)
-        if context.stage ~= "debrief" then
+        if context.stage or not context.debriefDerivePending then
             return refresh(context, ...)
         end
         local count = 0
@@ -137,10 +137,13 @@ do
         worst, steps = math.max(worst, count * 200), steps + 1
     end
     local context = fixture.createLoaded(nil, { Layout = "dense-load", Theme = "modern-dark" }, nil, definition)
+    fixture.pumpUntil(context, function(host)
+        return not host.debriefDerivePending
+    end, 400, 5)
     definition.refresh, getFieldInfo = refresh, fieldInfo
     assert(#context.errors == 0, table.concat(context.errors, "\n"))
-    assert(steps > 2 and context.document.debrief, "load derived no debrief")
-    assert(worst <= LIMIT, string.format("load: worst debrief callback %d exceeds %d", worst, LIMIT))
+    assert(steps > 2 and context.document.debrief, "no debrief was derived after the load")
+    assert(worst <= LIMIT, string.format("worst debrief derive callback %d exceeds %d", worst, LIMIT))
 end
 
 -- Switching between foreground and background enrols the panel tasks a
