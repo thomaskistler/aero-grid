@@ -26,9 +26,9 @@ def gear_svg():
 
 
 def with_gear(artwork, gear):
-    """Put the gear in the free bottom-right corner, clear of the mark."""
+    """Put the gear in the free bottom-right corner, inset from the edges and clear of the mark."""
     size, side = len(artwork), len(gear)
-    left = top = size - side
+    left = top = size - side - round(size * 0.06)
     gap = max(1, size // 30)
     rows = [list(row) for row in artwork]
     for y in range(size):
@@ -44,7 +44,30 @@ def with_gear(artwork, gear):
             alpha = gear[y][x][3]
             if alpha:
                 rows[top + y][left + x] = (*rows[top + y][left + x][:3], alpha)
+    drop_specks(rows, size * size // 100)
     return rows
+
+
+def drop_specks(rows, smallest):
+    """Clear fragments the gear's cut-out leaves behind."""
+    height, width, seen = len(rows), len(rows[0]), set()
+    for y in range(height):
+        for x in range(width):
+            if (y, x) in seen or not rows[y][x][3]:
+                continue
+            seen.add((y, x))
+            part, pending = [], [(y, x)]
+            while pending:
+                cy, cx = pending.pop()
+                part.append((cy, cx))
+                for ny in range(cy - 1, cy + 2):
+                    for nx in range(cx - 1, cx + 2):
+                        if 0 <= ny < height and 0 <= nx < width and (ny, nx) not in seen and rows[ny][nx][3]:
+                            seen.add((ny, nx))
+                            pending.append((ny, nx))
+            if len(part) < smallest:
+                for cy, cx in part:
+                    rows[cy][cx] = (*rows[cy][cx][:3], 0)
 
 
 def emblem_color(light=False):
