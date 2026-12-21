@@ -306,7 +306,7 @@ equal(instance.text, "SAME")
 equal(instance.stateName, "active", "main entry determines the panel mode")
 equal(instance.panel.surfaceColor, instance.theme.alertColor.active)
 equal(instance.panel.accentColor, instance.theme.color.blue)
-equal(instance.badgeText, "IN-FLIGHT", "active uses the shared presentation")
+equal(instance.badgeText, "", "an active switch does not imply a flight")
 equal(instance.backgrounds, nil, "no individual reading background rectangles remain")
 equal(
     instance.supporting[2].properties.color,
@@ -395,11 +395,7 @@ for _, theme in ipairs({ "modern-dark", "modern-light" }) do
         equal(instance.panel.accent.properties.color, expected.accent)
         equal(instance.value.properties.color, instance.theme.color.text)
         equal(instance.label.properties.color, expected.label)
-        equal(
-            instance.badgeText,
-            background == "active" and expected.badge or "",
-            "warning and critical omit their badges"
-        )
+        equal(instance.badgeText, "", "configured backgrounds do not add badges")
         for _, width in ipairs({ 112, 232, 352, 472 }) do
             for _, height in ipairs({ 56, 122 }) do
                 panel.update(instance, { x = 0, y = 0, w = width, h = height })

@@ -54,11 +54,9 @@ priority, use **Move up** or **Move down**.
 
 Switch readings work without receiver telemetry. Texts such as `ARMED` are
 your own labels: verify their relationship to your model's configuration.
-No text implies an alarm color. The main entry's winning **Background** selects
-the entire panel's shared presentation: panel surface, sidebar, text colors,
-and badge. **active** uses the same blue presentation and `IN-FLIGHT` badge as
-the flight counter; **warning** and **critical** use their shared colors without
-displaying `WARN` or `CRIT` badges.
+No text implies an alarm color. The main entry's winning **Background** sets
+the panel surface, sidebar, and text colors without adding a badge.
+**active** highlights the panel in blue and does not indicate a flight.
 **normal** restores the configured **Accent** and normal surface. An unavailable
 or unmapped main entry clears the mode and uses the unavailable presentation.
 Supporting entries update their own readings but never override the panel mode,

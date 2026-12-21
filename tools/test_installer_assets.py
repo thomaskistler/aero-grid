@@ -86,6 +86,56 @@ class InstallerAssetsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 installer.release_assets(developer)
 
+    def test_branch_builds_are_mirrored_under_their_tag_and_broken_ones_are_skipped(self):
+        responses = self.catalog_fixture()
+        commit = "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = release.ROOT / "src/WIDGETS/AeroGrid"
+            tag, version, _ = release.build_metadata(release.version(source), f"3.{commit}", "user/Grid-sizes")
+            path = release.package(source, root / "package", f"3.{commit}", "user/Grid-sizes")
+
+            def branch_release(tag, version):
+                return {
+                    "tag_name": tag, "name": f"AeroGrid {version} (branch build)",
+                    "draft": False, "prerelease": True,
+                    "assets": [
+                        {"name": name, "browser_download_url":
+                         f"https://github.com/{installer.REPOSITORY}/releases/download/{tag}/{name}"}
+                        for name in (f"AeroGrid-{tag}.zip", f"AeroGrid-{tag}.zip.sha256")
+                    ],
+                }
+
+            branch = branch_release(tag, version)
+            broken = branch_release("branch-broken", version.replace("user-grid-sizes", "broken"))
+            page = f"{installer.RELEASES_URL}?per_page=100&page=1"
+            responses[page] = json.dumps([branch, broken, *json.loads(responses[page])]).encode()
+            _, urls = installer.release_assets(branch)
+            responses[urls[0]] = path.read_bytes()
+            responses[urls[1]] = path.with_name(path.name + ".sha256").read_bytes()
+            _, urls = installer.release_assets(broken)
+            responses[urls[0]] = path.read_bytes()
+            responses[urls[1]] = path.with_name(path.name + ".sha256").read_bytes()
+            output = root / "site"
+            catalog = installer.publish_catalog(output, lambda url, limit, api=False: responses[url])
+            self.assertEqual(catalog["latest"], "1.2.3")
+            self.assertEqual(catalog["releases"][-1], {
+                "version": version, "name": branch["name"],
+                "release": f"https://github.com/{installer.REPOSITORY}/releases/tag/{tag}",
+                "available": True, "reason": None,
+            })
+            self.assertNotIn("branch-broken", json.dumps(catalog))
+            self.assertFalse((output / "releases/branch-broken").exists())
+            manifest = json.loads((output / f"releases/{tag}/manifest.json").read_text())
+            self.assertEqual(manifest["version"], version)
+            self.assertTrue(manifest["release"].endswith(f"/tag/{tag}"))
+            self.assertEqual((output / f"releases/{tag}/AeroGrid-{tag}.zip").read_bytes(), path.read_bytes())
+        for name, tag_name in ((f"AeroGrid {version} (developer build)", tag),
+                               (f"AeroGrid {version} (branch build)", "branch-other"),
+                               (f"AeroGrid {version} (branch build)", "branch-123")):
+            with self.subTest(name=name, tag=tag_name), self.assertRaises(ValueError):
+                installer.release_assets({**branch, "name": name, "tag_name": tag_name})
+
     def catalog_fixture(self):
         latest = release_metadata()
         older = release_metadata("1.0.0")

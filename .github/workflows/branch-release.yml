@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: Branch release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aerogrid-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref_type == 'branch' && github.ref_name != 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Package and replace branch release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          IFS=$'\t' read -r tag version < <(python3 tools/package-release.py --metadata \
+            --developer-build "$BUILD_NUMBER.$COMMIT" --branch "$BRANCH")
+          python3 tools/package-release.py --developer-build "$BUILD_NUMBER.$COMMIT" --branch "$BRANCH"
+          archive="build/release/AeroGrid-$tag.zip"
+          releases="$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')"
+          if printf '%s\n' "$releases" | grep -qx "$tag"; then
+            if ! gh release view "$tag" --json body --jq .body | grep -qxF "Branch: $BRANCH"; then
+              echo "::error::Release $tag belongs to another branch; rename this branch to publish it."
+              exit 1
+            fi
+            gh release edit "$tag" --draft=true
+          else
+            gh release create "$tag" --target "$COMMIT" --draft --prerelease \
+              --title "AeroGrid $version (branch build)" --notes "Branch: $BRANCH"
+          fi
+          git tag --force "$tag" "$COMMIT"
+          git push --force origin "refs/tags/$tag"
+          gh release upload "$tag" "$archive" "$archive.sha256" --clobber
+          cat > build/release/branch-notes.md <<EOF
+          Temporary build of an unmerged branch. It is untested and may be unstable. Use at your own risk.
+          This release is deleted when the branch's pull request is merged or closed.
+
+          Branch: $BRANCH
+          Version: $version
+          Commit: $COMMIT
+          Build: https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID
+
+          In the [USB installer](https://thomaskistler.github.io/aero-grid/main/user-guide/installation/),
+          check **Show developer releases** to select this build after the website updates.
+          For manual installation, extract $(basename "$archive") and replace WIDGETS/AeroGrid on the SD card.
+          EOF
+          gh release edit "$tag" --title "AeroGrid $version (branch build)" \
+            --notes-file build/release/branch-notes.md --prerelease --latest=false --draft=false
+      - name: Refresh the USB installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run docs.yml --ref main -f installer_only=true

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Mirror validated stable and rolling developer release ZIPs and manifests into a documentation site."""
+"""Mirror validated stable, rolling developer, and branch release ZIPs and manifests into a documentation site."""
 import argparse
 import hashlib
 import io
@@ -16,6 +16,9 @@ API_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 RELEASES_URL = f"https://api.github.com/repos/{REPOSITORY}/releases"
 STABLE_VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 DEVELOPER_VERSION = re.compile(STABLE_VERSION.pattern + r"-dev\.[1-9]\d*\+(?:[a-f0-9]{8}|g[a-f0-9]{40})")
+BRANCH_SLUG = r"(?=[a-z0-9-]*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*"
+BRANCH_TAG = re.compile(rf"branch-({BRANCH_SLUG})")
+BRANCH_VERSION = re.compile(STABLE_VERSION.pattern + rf"-branch\.({BRANCH_SLUG})\.[1-9]\d*\+[a-f0-9]{{8}}")
 PREFIX = "WIDGETS/AeroGrid/"
 MAX_DOWNLOAD = 16 * 1024 * 1024
 MAX_TOTAL = 64 * 1024 * 1024
@@ -35,20 +38,31 @@ def fetch(url, limit, api=False):
     return data
 
 
+def is_build_tag(tag):
+    """True for the rolling developer release and branch releases, which use their tag as folder name."""
+    return tag == "dev" or BRANCH_TAG.fullmatch(tag) is not None
+
+
 def release_assets(release):
     tag = release.get("tag_name", "")
     version = tag.removeprefix("v")
-    developer = tag == "dev"
+    branch = BRANCH_TAG.fullmatch(tag)
+    developer = is_build_tag(tag)
     if developer:
-        match = re.fullmatch(r"AeroGrid (.+) \(developer build\)", release.get("name", ""))
+        kind = "branch" if branch else "developer"
+        match = re.fullmatch(rf"AeroGrid (.+) \({kind} build\)", release.get("name", ""))
         version = match[1] if match else ""
+        if branch:
+            parsed = BRANCH_VERSION.fullmatch(version)
+            valid = parsed is not None and parsed[1] == branch[1]
+        else:
+            valid = DEVELOPER_VERSION.fullmatch(version) is not None
     if (release.get("draft") is not False
-            or (developer and (not DEVELOPER_VERSION.fullmatch(version)
-                              or release.get("prerelease") is not True))
+            or (developer and (not valid or release.get("prerelease") is not True))
             or (not developer and (not STABLE_VERSION.fullmatch(version) or tag != f"v{version}"
                                    or release.get("prerelease") is not False))):
-        raise ValueError("Release must be a published stable vX.Y.Z release or a valid dev prerelease")
-    archive = f"AeroGrid-{'dev' if developer else version}.zip"
+        raise ValueError("Release must be a published stable vX.Y.Z release or a valid dev or branch prerelease")
+    archive = f"AeroGrid-{tag if developer else version}.zip"
     urls = []
     for name in (archive, archive + ".sha256"):
         matches = [asset for asset in release.get("assets", []) if asset.get("name") == name]
@@ -70,8 +84,8 @@ def has_zip64(extra):
     return False
 
 
-def unpack(version, archive, checksum):
-    archive_version = "dev" if DEVELOPER_VERSION.fullmatch(version) else version
+def unpack(version, archive, checksum, folder=None):
+    archive_version = folder or ("dev" if DEVELOPER_VERSION.fullmatch(version) else version)
     match = re.fullmatch(
         rf"([a-fA-F0-9]{{64}})  AeroGrid-{re.escape(archive_version)}\.zip\s*", checksum
     )
@@ -142,9 +156,10 @@ def unpack(version, archive, checksum):
 
 def publish(release, archive, checksum, output, latest=True):
     version, _ = release_assets(release)
-    files, digest = unpack(version, archive, checksum)
-    developer = release["tag_name"] == "dev"
-    target = output / "releases" / ("dev" if developer else version)
+    developer = is_build_tag(release["tag_name"])
+    folder = release["tag_name"] if developer else version
+    files, digest = unpack(version, archive, checksum, folder)
+    target = output / "releases" / folder
     if target.exists():
         raise ValueError(f"Installer output already exists: {target}")
     manifest = {
@@ -158,7 +173,7 @@ def publish(release, archive, checksum, output, latest=True):
         ],
     }
     target.mkdir(parents=True)
-    (target / f"AeroGrid-{'dev' if developer else version}.zip").write_bytes(archive)
+    (target / f"AeroGrid-{folder}.zip").write_bytes(archive)
     (target / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     if latest and not developer:
         (output / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -222,6 +237,22 @@ def publish_catalog(output, fetcher=fetch):
         entries.append({
             "version": version, "name": item["name"],
             "release": f"https://github.com/{REPOSITORY}/releases/tag/dev",
+            "available": True, "reason": None,
+        })
+    branches = sorted((item for item in releases if item.get("draft") is False
+                       and BRANCH_TAG.fullmatch(item.get("tag_name", ""))), key=lambda item: item["tag_name"])
+    for item in branches:
+        # A broken temporary branch build must not block publishing the documentation site.
+        try:
+            version, urls = release_assets(item)
+            publish(item, fetcher(urls[0], MAX_DOWNLOAD),
+                    fetcher(urls[1], 1024).decode("ascii"), output, latest=False)
+        except (ValueError, OSError, zipfile.BadZipFile) as error:
+            print(f"Skipping branch release {item['tag_name']}: {error}", flush=True)
+            continue
+        entries.append({
+            "version": version, "name": item["name"],
+            "release": f"https://github.com/{REPOSITORY}/releases/tag/{item['tag_name']}",
             "available": True, "reason": None,
         })
     catalog = {"schema": 1, "latest": latest_version, "releases": entries}

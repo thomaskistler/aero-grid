@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: Branch release cleanup
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aerogrid-release
+  cancel-in-progress: false
+
+jobs:
+  delete:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Delete branch release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          if ! metadata="$(python3 tools/package-release.py --metadata \
+            --developer-build "1.$(printf '0%.0s' {1..40})" --branch "$BRANCH")"; then
+            echo "Branch $BRANCH cannot have a branch release."
+            exit 0
+          fi
+          tag="${metadata%%$'\t'*}"
+          if ! body="$(gh release view "$tag" --json body --jq .body 2>/dev/null)"; then
+            echo "No branch release $tag."
+            exit 0
+          fi
+          if ! printf '%s\n' "$body" | grep -qxF "Branch: $BRANCH"; then
+            echo "Release $tag belongs to another branch; leaving it unchanged."
+            exit 0
+          fi
+          gh release delete "$tag" --cleanup-tag --yes

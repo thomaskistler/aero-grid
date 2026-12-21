@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /** Installation-page UI: connection, release selection, confirmation, and progress. */
 import { radioStorage, compareVersions, radioHardware, radioCompatibility } from "./radio-storage.mjs";
-import { actionFor, ContentMismatchError, isDeveloperVersion, loadCatalog, loadRelease, preparePackage, replaceWidget, verifyInstalled } from "./radio-installer.mjs";
+import { actionFor, branchOf, ContentMismatchError, isDeveloperVersion, loadCatalog, loadRelease, preparePackage, replaceWidget, verifyInstalled } from "./radio-installer.mjs";
 
 const panel = document.querySelector("[data-radio-installer]");
 if (panel) {
@@ -31,6 +31,7 @@ if (panel) {
   })();
   const supported = picker && unpacks;
   const developerWarning = "DEVELOPER BUILD: changes may not be fully tested and may be unstable. Use at your own risk.";
+  const branchWarning = "BRANCH BUILD: unmerged changes that are not tested and may be unstable. Use at your own risk.";
   let manifest = null;
   let latestManifest = null;
   let catalog = null;
@@ -43,6 +44,14 @@ if (panel) {
   let verificationMessage = null;
   let confirmation = null;
   let operationFinished = false;
+
+  function buildKind(version) {
+    return branchOf(version) ? `${branchOf(version)} branch build` : "developer build";
+  }
+
+  function buildWarning(version) {
+    return branchOf(version) ? branchWarning : developerWarning;
+  }
 
   function shownVersion(version) {
     return isDeveloperVersion(version) ? version.replace(/\+g([a-f0-9]{40})$/, (_, commit) => `+${commit.slice(0, 8)}`) : version;
@@ -83,10 +92,10 @@ if (panel) {
       ? "Not installed" : details.widget.version ? `v${shownVersion(details.widget.version)}` : "Unknown version";
     const displayedVersion = selectedVersion ?? latestManifest?.version;
     element("latest").textContent = displayedVersion
-      ? `v${shownVersion(displayedVersion)}${isDeveloperVersion(displayedVersion) ? " - developer build"
+      ? `v${shownVersion(displayedVersion)}${isDeveloperVersion(displayedVersion) ? ` - ${buildKind(displayedVersion)}`
         : displayedVersion === catalog?.latest ? " - latest" : ""}` : "Unavailable";
     element("developer-warning").hidden = !isDeveloperVersion(displayedVersion);
-    element("developer-warning").textContent = isDeveloperVersion(displayedVersion) ? developerWarning : "";
+    element("developer-warning").textContent = isDeveloperVersion(displayedVersion) ? buildWarning(displayedVersion) : "";
     const releaseDisabled = busy || checking || checkingRelease || !!confirmation || !catalog;
     element("release-picker").disabled = releaseDisabled;
     element("release-open").disabled = releaseDisabled;
@@ -99,7 +108,7 @@ if (panel) {
     const action = details && manifest
       ? actionFor(incomplete ? { present: true, version: null } : details.widget, manifest.version) : null;
     install.textContent = busy ? "Installation in progress..." : action?.label
-      ?? (isDeveloperVersion(selectedVersion) ? "Install AeroGrid developer build"
+      ?? (isDeveloperVersion(selectedVersion) ? `Install AeroGrid ${buildKind(selectedVersion)}`
         : selectedVersion ? `Install AeroGrid v${selectedVersion}` : "Install latest AeroGrid");
     install.disabled = !supported || busy || checking || checkingRelease || !!confirmation || !connected || !action?.enabled;
     confirm.hidden = !confirmation;
@@ -156,7 +165,7 @@ if (panel) {
       input.disabled = !entry.available;
       const text = document.createElement("span");
       const title = document.createElement("strong");
-      title.textContent = `v${shownVersion(entry.version)}${isDeveloperVersion(entry.version) ? " - developer build"
+      title.textContent = `v${shownVersion(entry.version)}${isDeveloperVersion(entry.version) ? ` - ${buildKind(entry.version)}`
         : entry.version === catalog.latest ? " - latest" : ""}`;
       const description = document.createElement("small");
       description.textContent = entry.available ? entry.name : entry.reason;
@@ -286,7 +295,7 @@ if (panel) {
     const downgrade = details.widget.version && compareVersions(details.widget.version, version) > 0;
     const compatibility = radioCompatibility(details.radio);
     const warning = `Install AeroGrid v${shownVersion(version)} on ${details.radio.name}?\n\n`
-      + (isDeveloperVersion(version) ? `${developerWarning}\n\n` : "")
+      + (isDeveloperVersion(version) ? `${buildWarning(version)}\n\n` : "")
       + (!compatibility.supported ? `${compatibility.message}\n\n` : "")
       + (downgrade ? `DOWNGRADE from v${shownVersion(details.widget.version)} to v${shownVersion(version)}. Older releases may not support your current layouts or settings. User data will not be converted.\n\n` : "")
       + (details.widget.present
@@ -296,7 +305,7 @@ if (panel) {
       + "AeroGrid user data, maps, other widgets, model/radio settings, and firmware will not be changed.";
     confirmation = { version, details: structuredClone(details), downgrade: !!downgrade };
     element("confirm-title").textContent = downgrade ? "Confirm downgrade" : "Confirm installation";
-    confirmStart.textContent = isDeveloperVersion(version) ? "Confirm developer build"
+    confirmStart.textContent = isDeveloperVersion(version) ? `Confirm ${branchOf(version) ? "branch" : "developer"} build`
       : downgrade ? `Confirm downgrade to v${version}` : `Confirm installation of v${version}`;
     element("confirm-description").textContent = warning;
     operationFinished = false;
