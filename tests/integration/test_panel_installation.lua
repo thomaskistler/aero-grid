@@ -350,6 +350,9 @@ for catalogIndex, item in ipairs(editor.CATALOG) do
 
     firstObject = #fixture.lvglMock.objects + 1
     context = fixture.createLoaded(nil, { Layout = name, Theme = "modern-dark" }, path)
+    fixture.pumpUntil(context, function(host)
+        return not host.debriefDerivePending
+    end, 200, 5)
     same(loaded(), expected)
     running()
     if panelType == "metric" or panelType == "chart" then

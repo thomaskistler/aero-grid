@@ -48,7 +48,7 @@
 ---@field errorLabel? any
 ---@field page any Container holding one generation of the dashboard.
 ---@field reloadState? "clear"|"rebuild"
----@field stage? "theme-read"|"theme-validate"|"read"|"tokenize"|"header"|"header-migrate"|"header-finalize"|"glass"|"services"|"panels"|"debrief"|"panel-migrate"|"panel-validate"|"panel-build"|"load-complete" Staged loader position.
+---@field stage? "theme-read"|"theme-validate"|"read"|"tokenize"|"header"|"header-migrate"|"header-finalize"|"glass"|"services"|"panels"|"panel-migrate"|"panel-validate"|"panel-build"|"load-complete" Staged loader position.
 ---@field foreground? boolean Whether the latest callback was visible.
 ---@field firstRefreshUntil? integer Bounded foreground priority until a regular panel refresh.
 ---@field servicesModule? table Loaded lib/services.lua registry module.
@@ -76,7 +76,6 @@
 ---@field derivedDebrief? table The derived debrief section, while it is the document's.
 ---@field debriefJob? table A debrief derivation in progress.
 ---@field debriefDerivePending? table The debrief module, while a derivation outside a load runs.
----@field debriefDeriving? table|boolean The load derives a debrief: true, then its loaded module.
 
 local WIDGET_PATH = "/WIDGETS/AeroGrid/"
 
@@ -2840,7 +2839,6 @@ local LOAD_STAGE_COST = {
     ["header"] = 8,
     ["header-finalize"] = 12,
     ["panels"] = 8,
-    ["debrief"] = 12,
     ["load-complete"] = 8,
     ["tokenize"] = 12,
     ["theme-validate"] = 16,
@@ -2894,10 +2892,6 @@ local function hostReady(task, _, hidden)
     task.cost = slots
     if kind == "load" then
         task.cost = math.min(LOAD_STAGE_COST[context.stage] or slots, slots)
-        if context.stage == "debrief" and type(context.debriefDeriving) == "table" then
-            -- Deriving walks every panel, so it takes a callback of its own.
-            task.cost = slots
-        end
         return context.stage == "retained-release" or loadReady(context, hidden)
     elseif kind == "rebuild" then
         task.cost = 4
