@@ -11,33 +11,37 @@
    appears in the top-left corner.
 2. Tap **AeroGrid → UI setup** to start editing, even on an Empty dashboard.
    You can also long-press a panel again.
-   **Enter** also starts editing. A **gear**
-   icon appears in the top-right corner of each panel.
+   **Enter** also starts editing.
 
 **AeroGrid → Model settings** opens shared model settings without
 entering layout edit mode. Changes save automatically, independently of layout
-**Save/Save as...**. The host menu is hidden while editing so it does not
-cover panel resize corners.
+**Save/Save as...**.
 
 See [Model settings](model-settings.md) for shared arming, flight detection,
 flight-status output, and the Session reset switch. Session reset preserves
 unsaved layout edits and does not close an open Model settings page.
 
-![Editor showing panel gears and the add-panel tile](../assets/editor/overview.png)
+![Editor showing panels and the add-panel tile](../assets/editor/overview.png)
 
 | Action | How |
 | --- | --- |
 | Add | Tap the **+ panel**, then choose a panel type. Its settings open automatically. |
 | Move | Drag the panel's body to a free position. |
 | Reorder | Drag onto another panel. Compatible panels exchange positions or order; other panels stay put. |
-| Resize | Drag the top-left, bottom-left, or bottom-right corner. The opposite corner stays fixed. |
-| Configure | Tap the **gear** in the top-right corner. |
-| Remove | Open the gear, then choose **Remove panel**. Removal is immediate. |
+| Resize | Drag from near a corner. The opposite corner stays fixed. |
+| Configure | Tap the panel. |
+| Remove | Tap the panel, then choose **Remove panel**. Removal is immediate. |
 
-Panels snap to the 4 × 4 layout grid. Moves and sizes must fit without
+Panels snap to the layout grid: **4 × 4**, **6 × 6**, or **8 × 8**. Moves and sizes must fit without
 overlapping other panels. The **+ panel** disappears when there is no free
 cell. There are no grid lines or resize handles: drag the corners directly.
 Moving and resizing require touch.
+
+While editing, the AeroGrid icon shows a gear. Tap it to change the whole
+layout's grid. Panels keep their cell positions and spans, so a
+larger grid makes existing panels smaller. Before choosing a smaller grid,
+move or resize any panels that would fall outside it. Grid changes stay in
+your draft until you save; existing layouts remain 4 × 4.
 
 ## Configure panels
 

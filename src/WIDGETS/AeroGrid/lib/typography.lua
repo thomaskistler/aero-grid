@@ -438,6 +438,9 @@ function module.install(theme)
         -- The first row of the panel the widget owns, and the first row it has
         -- promised to something else. The reading is centred between them.
         local top = frame.reserved and not frame.reserved.side and frame.reserved.h or 0
+        if frame.bodyTop and frame.bodyTop > top then
+            top = frame.bodyTop
+        end
         local centre = rect.h / 2
         -- Where a supporting row's glyphs begin, which is what the reading has to
         -- clear. **The row is pinned to the panel's floor now**, so this follows
@@ -469,7 +472,7 @@ function module.install(theme)
             rows = rows,
             visual = visual,
             bands = bands,
-            room = theme.readingRoom(frame, rect, rows, visual, centre, floorY),
+            room = theme.readingRoom(frame, rect, rows, visual, centre, floorY, barTop),
             -- The panel's own vertical centre, which is where the reading's ink
             -- goes whatever else the panel carries. Held here so the one place that
             -- decides the font and the one that decides the position read the same

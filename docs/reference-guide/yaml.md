@@ -15,12 +15,12 @@ A user layout with the selected name takes precedence over a bundled layout of t
 
 ## Document structure
 
-A new layout should use version 5 and exactly a 4 × 4 grid. `col` and `row` are zero-based; spans count grid cells. The cell at the upper left is `(0, 0)`.
+A new layout should use version 5 and a 4 × 4, 6 × 6, or 8 × 8 grid. `col` and `row` are zero-based; spans count grid cells. The cell at the upper left is `(0, 0)`.
 
 | Top-level key | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `version` | integer | yes | Layout schema version. Write `5`. |
-| `grid` | mapping | yes | Must contain `columns: 4` and `rows: 4`. Other grid dimensions are rejected. |
+| `grid` | mapping | yes | `columns` and `rows` must both be `4`, both `6`, or both `8`. Other grid dimensions are rejected. An 8 × 8 grid needs a screen at least 480 pixels wide. |
 | `panels` | sequence of mappings | yes | Ordered panel placements. Use `[]` for an empty layout. |
 | `debrief` | mapping | no | Post-flight tiles; see [Flight debrief](#flight-debrief) and [Customize flight debrief](../user-guide/customize-debrief.md). |
 | `session` | mapping | no | Legacy compatibility only; see [Session](#session). |
@@ -32,13 +32,13 @@ Each `panels` entry has these placement keys:
 | --- | --- | --- | --- |
 | `id` | string | yes | Unique within the layout; letters, digits, `_` and `-` only (`^[A-Za-z0-9_-]+$`). |
 | `type` | string | yes | Panel kind, using the exact names in the Panels sections below. It must also contain only letters, digits, `_` and `-`. |
-| `col` | integer | yes | Starting column, 0–3. |
-| `row` | integer | yes | Starting row, 0–3. |
-| `colSpan` | integer | yes | Positive width in cells; must fit within column 4 and be supported by the panel. |
-| `rowSpan` | integer | yes | Positive height in cells; must fit within row 4 and be supported by the panel. |
+| `col` | integer | yes | Starting column, from 0 to `grid.columns - 1`. |
+| `row` | integer | yes | Starting row, from 0 to `grid.rows - 1`. |
+| `colSpan` | integer | yes | Positive width in cells; must fit within the grid and be supported by the panel. |
+| `rowSpan` | integer | yes | Positive height in cells; must fit within the grid and be supported by the panel. |
 | `config` | mapping | no | Panel-specific settings. Omit it to use panel defaults; otherwise write a mapping, not a sequence or scalar. |
 
-A placement must fit the 4 × 4 grid: `col + colSpan <= 4` and `row + rowSpan <= 4`. Placements may touch edges but may not occupy the same cell. If two placements overlap, the first valid placement in the sequence wins and the later one is dropped. A panel must also support its exact span, written as `<colSpan>x<rowSpan>` (for example, `2x1`); the word `any` in a panel's span list accepts every in-bounds span.
+A placement must fit the selected grid: `col + colSpan <= grid.columns` and `row + rowSpan <= grid.rows`. Placements may touch edges but may not occupy the same cell. If two placements overlap, the first valid placement in the sequence wins and the later one is dropped. A panel must also support its exact span, written as `<colSpan>x<rowSpan>` (for example, `2x1`); the word `any` in a panel's span list accepts every in-bounds span.
 
 Panel IDs and types are case-sensitive. Unknown top-level keys and extra placement keys are preserved rather than rejected. In contrast, a key inside `config` that the panel does not declare is reported as an unknown setting; spelling and case must match exactly.
 
@@ -80,7 +80,7 @@ Custom State conditions remain independent.
 
 ## Validation and errors
 
-The loader parses and validates a candidate before building panels. Unsupported YAML syntax, an unsupported schema version, a missing or non-4×4 grid, a non-sequence `panels` value, or the unsupported layout-level `theme` key makes the candidate invalid; AeroGrid reports the load problem and may recover using the next backup or bundled candidate. Versions 1–4 are migrated to version 5 in memory. Existing panel, Navigation, and legacy arm settings are retained. Version 4 detection settings remain available for migration to Model settings. Save writes version 5 without deleting retained legacy arm conditions. Write version 5 for new files.
+The loader parses and validates a candidate before building panels. Unsupported YAML syntax, an unsupported schema version, a missing or unsupported grid, a non-sequence `panels` value, or the unsupported layout-level `theme` key makes the candidate invalid; AeroGrid reports the load problem and may recover using the next backup or bundled candidate. Versions 1–4 are migrated to version 5 in memory. Existing panel, Navigation, and legacy arm settings are retained. Version 4 detection settings remain available for migration to Model settings. Save writes version 5 without deleting retained legacy arm conditions. Write version 5 for new files.
 
 An invalid panel entry is rejected without preventing other valid entries from loading. This includes a non-mapping entry, an unsafe or duplicate ID, an unknown panel type, invalid placement values, a placement outside the grid, an overlap, or a span the panel does not support. The failed panel is dropped and its reason is reported. When overlaps occur, the earlier accepted entry remains.
 
@@ -115,7 +115,7 @@ Omitted settings use their listed defaults. “Unset” means the setting has no
 
 ### `chart`
 
-Drawer title: **Chart** · [drawer settings and behavior](../panels/chart.md) · Supported spans: `2x1`, `3x1`, `4x1`, `2x2`, `3x2`, `4x2`, `3x3`, `4x3`, `4x4`.
+Drawer title: **Chart** · [drawer settings and behavior](../panels/chart.md) · Supported spans: at least 2 columns, with at least as many columns as rows, up to `8x8`.
 
 | Key | Type | Default | Allowed values | Drawer label | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -253,7 +253,7 @@ Cross-field rules: no threshold ordering or numeric range is enforced by the pan
 
 ### `host-diagnostics`
 
-Drawer title: **Host diagnostics** · [drawer settings and behavior](../panels/host-diagnostics.md) · Supported spans: `2x2`, `3x2`, `4x2`, `2x3`, `3x3`, `4x3`, `2x4`, `3x4`, `4x4`.
+Drawer title: **Host diagnostics** · [drawer settings and behavior](../panels/host-diagnostics.md) · Supported spans: at least 2 columns and 2 rows, up to `8x8`.
 
 | Key | Type | Default | Allowed values | Drawer label | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -679,7 +679,7 @@ panels:
 
 ## Tips for AI agents
 
-- Emit `version: 5`, the exact 4 × 4 grid, and a `panels` sequence. Use the schema and keys on this page; cross-reference drawer descriptions via the linked panel page.
+- Emit `version: 5`, a 4 × 4, 6 × 6, or 8 × 8 grid, and a `panels` sequence. Use the schema and keys on this page; cross-reference drawer descriptions via the linked panel page.
 - Place panels only at supported spans, within bounds, and without overlap. Give every panel a unique safe `id`.
 - Use the exact `type` and `config` key spellings. Omit optional keys to take defaults; don't invent aliases or include unknown keys.
 - Honor nested sequence constraints and all cross-field rules, especially source requirements and threshold ordering.

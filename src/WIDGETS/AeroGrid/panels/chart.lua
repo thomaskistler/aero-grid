@@ -4,7 +4,7 @@ local budget = assert(..., "chart requires scheduler budget")
 
 local chart = {
     id = "chart",
-    supportedSpans = { "2x1", "3x1", "4x1", "2x2", "3x2", "4x2", "3x3", "4x3", "4x4" },
+    supportedSpans = {},
     refreshInterval = 20,
     refreshCost = "variable",
     settings = {
@@ -84,6 +84,12 @@ local chart = {
 
 local LEGEND_FONTS = { MIDSIZE, 0, SMLSIZE }
 local textCache = setmetatable({}, { __mode = "k" })
+
+for rows = 1, 8 do
+    for columns = math.max(2, rows), 8 do
+        chart.supportedSpans[#chart.supportedSpans + 1] = columns .. "x" .. rows
+    end
+end
 
 local function timeWindow(settings)
     return (type(settings.duration) == "number" and settings.duration or 1) * 6000
@@ -484,7 +490,16 @@ local function updateHeader(context)
     context.durationLeft, context.durationTop = left, top
     lvgl.show(context.durationBackground)
     context.duration:set({ x = x, y = y, w = width })
-    context.status:set({ w = area.w })
+    -- A plot too short for its status beside the duration keeps the status
+    -- inside the panel and clear of the duration.
+    local statusHeight = builder.fontHeight(TINSIZE)
+    local statusY = math.max(0, math.min(area.y, context.rect.h - statusHeight))
+    local statusWidth = area.w
+    if statusY + statusHeight > top then
+        statusWidth = math.max(1, left - 2 - area.x)
+    end
+    context.status:set({ y = statusY, w = statusWidth })
+    context.statusWidth = statusWidth
     text(context.duration, duration, context.theme.color.textFaint)
     context.headerGeometry, context.durationText = context.geometryVersion, duration
 end
@@ -1399,15 +1414,29 @@ function chart.render(context, defer)
     return true
 end
 
-local function plotStatus(context)
+-- Each status, longest wording first, so a narrow plot shows a shorter one
+-- rather than wrapping.
+local STATUS = {
+    history = { "HISTORY N/A", "NO HISTORY", "N/A" },
+    previewMissing = { "PREVIEW: NO DATA", "NO DATA" },
+    preview = { "PREVIEW" },
+    arm = { "SET ARM SOURCE", "SET ARM", "ARM?" },
+    metrics = { "ADD METRICS", "ADD" },
+    full = { "HISTORY FULL", "FULL" },
+    armMissing = { "ARM N/A", "N/A" },
+    noData = { "NO DATA" },
+    waiting = { "WAITING FOR ARM", "WAIT ARM", "WAIT" },
+}
+
+local function statusVariants(context)
     if not context.history or context.history.failed then
-        return "HISTORY N/A"
+        return STATUS.history
     elseif context.preview then
-        return context.previewMissing and "PREVIEW: NO DATA" or "PREVIEW"
+        return context.previewMissing and STATUS.previewMissing or STATUS.preview
     elseif not context.session.configured then
-        return "SET ARM SOURCE"
+        return STATUS.arm
     elseif #context.series == 0 then
-        return "ADD METRICS"
+        return STATUS.metrics
     end
     local available, full = false, false
     for _, item in ipairs(context.series) do
@@ -1415,13 +1444,17 @@ local function plotStatus(context)
         full = full or item.feed and item.feed.full
     end
     if full then
-        return "HISTORY FULL"
+        return STATUS.full
     elseif not context.session.available and not context.session.recording then
-        return "ARM N/A"
+        return STATUS.armMissing
     elseif not available then
-        return context.session.recording and "NO DATA" or "WAITING FOR ARM"
+        return context.session.recording and STATUS.noData or STATUS.waiting
     end
-    return ""
+    return { "" }
+end
+
+local function plotStatus(context)
+    return context.themeBuilder.fitLabel(statusVariants(context), TINSIZE, context.statusWidth)
 end
 
 --- Retire the current native presentation within `allowance` estimated

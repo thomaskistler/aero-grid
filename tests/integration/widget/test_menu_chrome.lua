@@ -60,14 +60,21 @@ context.aeroMenuModule.handle = function(...)
     return handled
 end
 local touch = { x = 5, y = 5 }
-for _, event in ipairs({ EVT_TOUCH_FIRST, EVT_TOUCH_TAP }) do
-    definition.event(context, event, touch)
-    fixture.pump(context, 10)
-end
 local menu = context.aerogridMenu
-assert(taken == 0, "touches on the button must reach the editor")
-assert(not menu.open and not menu.pending, "the button does nothing while editing")
-assert(context.editorUi and shown())
+assert(
+    menu.editShown and string.find(menu.editImage.properties.file, "aerogrid%-mark%-edit%-"),
+    "the button shows a gear while editing"
+)
+definition.event(context, EVT_TOUCH_FIRST, touch)
+fixture.pump(context, 10)
+assert(taken == 0, "a press on the button still reaches the editor for dragging")
+definition.event(context, EVT_TOUCH_TAP, touch)
+fixture.pump(context, 30)
+assert(taken == 1, "a tap on the button is not passed to panels")
+assert(not menu.open and not menu.pending, "the button opens no AeroGrid menu while editing")
+assert(context.editorUi and context.editorUi.mode == "menu", "the tap does not open panel settings")
+assert(fixture.lvglMock.menu().title == "Grid size", "the tap opens the grid size picker")
+assert(shown())
 
 fixture.lvglMock.setFullScreen(false)
 local refreshOnly = fixture.createLoaded(nil, { Layout = "Empty", Theme = "modern-dark" })

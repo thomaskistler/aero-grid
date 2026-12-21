@@ -249,3 +249,83 @@ do
         module.update = original
     end
 end
+
+do
+    -- On a dense grid the button only clips the top of the second row; that
+    -- panel steps below it rather than giving up its width beside it.
+    local path = fixture.makeWidget(
+        "reserved-dense",
+        [[
+version: 5
+grid:
+  columns: 8
+  rows: 8
+panels:
+  - id: second
+    type: metric
+    col: 0
+    row: 1
+    colSpan: 1
+    rowSpan: 1
+]]
+    )
+    fixture.reset()
+    fixture.lvglMock.setAppMode(true)
+    fixture.lvglMock.setFullScreen(false)
+    local context = fixture.createLoaded(
+        { x = 0, y = 0, w = 480, h = 272 },
+        { Layout = "Default", Theme = "modern-dark" },
+        path
+    )
+    fixture.pump(context, 40)
+    local entry = context.panels[1]
+    assert(entry.reserved, "second row reaches under the button")
+    equal(entry.reserved.side, false, "clipped top reserves height")
+    local value = entry.instance.value.properties
+    assert(value.y >= entry.reserved.h, "reading starts below the button")
+    assert(value.x + value.w <= entry.instance.rect.w, "reading stays inside the panel")
+end
+
+do
+    -- On a 320 x 240 radio's 6 x 6 grid the button covers the whole top-left
+    -- cell, so that panel is hidden while the button is drawn.
+    local path = fixture.makeWidget(
+        "reserved-covered",
+        [[
+version: 5
+grid:
+  columns: 6
+  rows: 6
+panels:
+  - id: corner
+    type: metric
+    col: 0
+    row: 0
+    colSpan: 1
+    rowSpan: 1
+]]
+    )
+    fixture.reset()
+    LCD_W, LCD_H = 320, 240
+    fixture.lvglMock.setAppMode(true)
+    fixture.lvglMock.setFullScreen(false)
+    local zone = fixture.lvglMock.appZone()
+    zone.w, zone.h = 320, 240 - (272 - zone.h)
+    local context = fixture.createLoaded(zone, { Layout = "Default", Theme = "modern-dark" }, path)
+    fixture.pump(context, 40)
+    local entry = context.panels[1]
+    assert(entry.reserved and entry.reserved.covered, "the button covers the corner panel")
+    assert(entry.container.hidden, "a covered panel is hidden")
+    -- Leaving App mode puts the zone below the top bar.
+    fixture.lvglMock.setAppMode(false)
+    zone.yabs = (zone.yabs or 0) + 45
+    definition.refresh(context)
+    local guard = 0
+    while context.reflowIndex or context.hostKind do
+        definition.refresh(context)
+        guard = guard + 1
+        assert(guard < 100, "reflow did not finish")
+    end
+    assert(entry.reserved == nil and not entry.container.hidden, "the panel returns without the button")
+    LCD_W, LCD_H = nil, nil
+end

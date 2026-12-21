@@ -74,6 +74,8 @@
 ---@field debriefPageModule? table Flight debrief setup page, loaded only on demand.
 ---@field debriefGenerated? boolean The document's debrief was derived from its panels, not loaded.
 ---@field derivedDebrief? table The derived debrief section, while it is the document's.
+---@field debriefJob? table A debrief derivation in progress.
+---@field debriefDerivePending? table The debrief module, while a derivation outside a load runs.
 ---@field debriefDeriving? table|boolean The load derives a debrief: true, then its loaded module.
 
 local WIDGET_PATH = "/WIDGETS/AeroGrid/"
@@ -593,8 +595,14 @@ local function panelError(task, message)
     end
 end
 
+-- Slots the host spends dispatching one task turn and keeping its place.
+local TURN_OVERHEAD = 0.75
+-- Tasks the base allowance covers when enrolling.
+local FREE_ENROLMENTS = 12
+
 local function newScheduler(context, schedulerModule)
     local ok, scheduler = pcall(schedulerModule.new, {
+        overhead = TURN_OVERHEAD,
         fail = function(task, message)
             task.onError(task, message)
             addError(context, task.name .. ": " .. message)
@@ -884,30 +892,58 @@ initialize = function(context)
                 host.flightFactory.broker:dropTasks()
             end
         end
+        --- Derive a debrief from the document's panels, one bounded step per
+        --- call; true once the document has it, or once deriving it failed,
+        --- which leaves this document without a debrief rather than stopping
+        --- the dashboard. Thresholds are read in the first step and a few
+        --- panels in each later one.
+        local function deriveStep(host, module, document)
+            local job = host.debriefJob
+            if not job or job.document ~= document then
+                local telemetry = host.serviceRuntime and host.serviceRuntime.byId.telemetry
+                local thresholds = telemetry and telemetry:thresholdMap()
+                host.debriefJob =
+                    { document = document, derivation = module.beginDerive(document.panels, nil, thresholds) }
+                return
+            end
+            return module.stepDerive(job.derivation)
+        end
+        context.deriveDebrief = function(host, module)
+            local document = host.document
+            local ok, section = pcall(deriveStep, host, module, document)
+            if ok and not section then
+                return false
+            end
+            host.debriefJob = nil
+            if not ok then
+                host.debriefDeriveFailed = document
+                addError(host, "debrief: " .. tostring(section))
+                return true
+            end
+            document.debrief = section
+            host.derivedDebrief = section
+            return true
+        end
         --- Hand the debrief recorder the layout's debrief and each tile's width.
         --- A layout that has never had a debrief gets one derived from its
         --- panels; it stays out of the file until the pilot edits it. The
         --- recorder is loaded on first use, so a dashboard without debrief
-        --- tiles spends no load step or heap on it.
-        context.deriveDebrief = function(host, module)
-            local document = host.document
-            local telemetry = host.serviceRuntime and host.serviceRuntime.byId.telemetry
-            local thresholds = telemetry and telemetry:thresholdMap()
-            document.debrief = module.fromPanels(document.panels, nil, thresholds)
-            host.derivedDebrief = document.debrief
-        end
+        --- tiles spends no load step or heap on it. A derivation outside a
+        --- load runs as a host task, which calls this again once it is done.
         context.configureDebrief = function(host)
             local registry = host.serviceRuntime
             if not registry then
                 return
             end
             local document = host.document
-            if document and document.debrief == nil then
+            if document and document.debrief == nil and host.debriefDeriveFailed ~= document then
                 local module = host.layoutValidator and host.layoutValidator.debrief()
                 if module then
-                    host.deriveDebrief(host, module)
+                    host.debriefDerivePending = module
+                    return
                 end
             end
+            host.debriefDerivePending = nil
             local section = document and document.debrief
             host.debriefGenerated = section ~= nil and section == host.derivedDebrief
             if not host.debriefGenerated then
@@ -1126,7 +1162,7 @@ local function optionsStep(task)
     context.flightFactory.revision = (context.flightFactory.revision or 0) + 1
     context.editorStash, context.openRequest, context.debrief = nil, nil, nil
     if context.editorUi then
-        context.editorUiModule.close(context, true)
+        context.editorUiModule.close(context)
         context.editorController.restorePreview(context)
         context.editorSession = nil
     end
@@ -1279,37 +1315,40 @@ local function handleEvent(context, widgetEvent, touchState)
             context.panelPress = context.gesture.cancel(context.panelPress)
             return true
         end
-        local touchState = tap
-        for _, entry in ipairs(context.panels) do
-            local logPanel = entry.placement.type == "host-diagnostics" and entry.settings.section == "log"
-            if not entry.failed and (entry.placement.type == "navigation" or logPanel) then
-                local rect = context.dashboardLoader.panelRect(context, entry.placement)
-                if
-                    rect
-                    and touchState.x >= rect.x
-                    and touchState.x < rect.x + rect.w
-                    and touchState.y >= rect.y
-                    and touchState.y < rect.y + rect.h
-                then
-                    if logPanel then
-                        requestOpen(context, "log")
-                        return true
-                    end
-                    if not entry.instance.feed or not entry.instance.feed.fix then
-                        return true
-                    end
-                    local view = entry.instance.feed
-                    requestOpen(context, "location", {
-                        accent = entry.settings.accent,
-                        view = {
-                            fix = view.fix,
-                            state = view.state,
-                            latitude = view.latitude,
-                            longitude = view.longitude,
-                        },
-                    })
+        local layout = context.document and context.document.grid
+        local col, row, colGap, rowGap
+        if layout then
+            col, row, colGap, rowGap = context.grid.cellAt(context.zone, tap.x, tap.y, layout.columns, layout.rows, 4)
+        end
+        -- Only navigation and log panels open anything, and panels never overlap.
+        for _, entry in ipairs(col and context.panels or {}) do
+            local placement = entry.placement
+            local logPanel = placement.type == "host-diagnostics" and entry.settings.section == "log"
+            if
+                (placement.type == "navigation" or logPanel)
+                and context.grid.covers(placement, col, row, colGap, rowGap)
+            then
+                if entry.failed then
+                    break
+                end
+                if logPanel then
+                    requestOpen(context, "log")
                     return true
                 end
+                if not entry.instance.feed or not entry.instance.feed.fix then
+                    return true
+                end
+                local view = entry.instance.feed
+                requestOpen(context, "location", {
+                    accent = entry.settings.accent,
+                    view = {
+                        fix = view.fix,
+                        state = view.state,
+                        latitude = view.latitude,
+                        longitude = view.longitude,
+                    },
+                })
+                return true
             end
         end
     end
@@ -1386,6 +1425,9 @@ local function editorWorkNeeded(state)
             or state.exitCommand
             or state.previewPending
             or state.previewRefresh
+            or state.renderPending
+            or state.geometryPending
+            or state.drag and state.drag.pending
         )
 end
 
@@ -1482,9 +1524,11 @@ local FIRST_PAINT_SLOTS = 4
 local function panelCosts(entry)
     local task = entry.refreshTask
     if task then
-        task.cost = instanceField(entry, "refreshCost")
-            or rawget(entry.module, "refreshCost")
-            or (entry.painted and 1 or FIRST_PAINT_SLOTS)
+        local cost = instanceField(entry, "refreshCost") or rawget(entry.module, "refreshCost") or 1
+        if not entry.painted and type(cost) == "number" and cost > 0 then
+            cost = math.max(cost, FIRST_PAINT_SLOTS)
+        end
+        task.cost = cost
         task.minCost = instanceField(entry, "refreshMinCost") or rawget(entry.module, "refreshMinCost")
         task.failed = entry.failed or task.failed
     end
@@ -1575,11 +1619,64 @@ local function panelTask(context, entry, field, event)
     return task
 end
 
+-- Work units (a task collected or enrolled) syncTasks spends per callback.
+local SYNC_BATCH = 48
+
+--- Collect the tasks for the `index`th source: the flight tasks first, then
+--- the services, then the live panels.
+local function collectTasks(context, sync, index, wanted)
+    local flightTask, flightTasks = sync.flight, sync.flightTasks
+    local flights = flightTask and #flightTasks + 1 or 0
+    if index <= flights then
+        local task = index == 1 and flightTask or flightTasks[index - 1]
+        if index == 1 and sync.owner.schedulers then
+            sync.owner.schedulers[context.scheduler] = true
+        end
+        if not task.failed then
+            wanted[#wanted + 1] = task
+        end
+        return
+    end
+    index = index - flights
+    local order = sync.order
+    if index <= #order then
+        local instance = order[index]
+        if not instance.failed then
+            wanted[#wanted + 1] = serviceTask(context, instance, context.serviceRuntime, context.servicesModule)
+        end
+        return
+    end
+    local entry = sync.panels[index - #order]
+    local module = entry.module
+    if entry.failed then
+        return
+    end
+    entry.dispatched = panelCosts
+    if not sync.hidden and type(rawget(module, "refresh")) == "function" then
+        local task = panelTask(context, entry, "refreshTask", "refresh")
+        task.due = entry.nextRefresh or 0
+        wanted[#wanted + 1] = task
+    end
+    if sync.hidden and type(rawget(module, "background")) == "function" then
+        wanted[#wanted + 1] = panelTask(context, entry, "backgroundTask", "background")
+    end
+    -- The panel host recosts tasks after each dispatch; new tasks and instances start here.
+    local tasks = (entry.refreshTask and 1 or 0) + (entry.backgroundTask and 2 or 0)
+    if entry.costedTasks ~= tasks or entry.costedInstance ~= entry.instance then
+        panelCosts(entry)
+        entry.costedTasks, entry.costedInstance = tasks, entry.instance
+    end
+end
+
 --- Enrol the flight tasks, the services and the live panels, keeping them
 --- enrolled until the dashboard changes: a new service registry or service,
---- a panel added, replaced or retired, the flight tasks rebuilt, or the
---- dashboard hidden or shown. Holds reach the tasks through their gates, and
---- each task moves itself to its next due tick.
+--- a panel added, replaced or retired, or the flight tasks rebuilt. Such a
+--- change withdraws every task and collects them again a batch per callback.
+--- Each visibility keeps its own collected set, so hiding or showing the
+--- dashboard only withdraws the other set's tasks and enrols this one again,
+--- resuming where the previous visit stopped so that no task waits on a prefix
+--- that every visit repeats. Holds withdraw held tasks the same way. Returns
+--- how many tasks it collected, enrolled or withdrew, 0 when nothing changed.
 ---@param context AeroGridContext
 local function syncTasks(context, hidden, flightTask, owner)
     local registry, support = context.serviceRuntime, context.servicesModule
@@ -1587,106 +1684,135 @@ local function syncTasks(context, hidden, flightTask, owner)
     local panels = context.panels or NONE
     local flightTasks = owner and owner:tasks() or NONE
     local servicesHeld, panelsHeld = context.serviceGate.on == true, context.panelGate.on == true
-    local sync = context.taskSync
+    local syncs, sync = context.taskSyncs, context.taskSync
     local scheduler = context.scheduler
+    local removed = 0
     if
-        not sync
+        not syncs
         or context.tasksDirty
-        or sync.order ~= order
-        or sync.services ~= #order
-        or sync.panels ~= panels
-        or sync.entries ~= #panels
-        or sync.hidden ~= hidden
-        or sync.flight ~= flightTask
-        or sync.flightTasks ~= flightTasks
+        or syncs.order ~= order
+        or syncs.services ~= #order
+        or syncs.panels ~= panels
+        or syncs.entries ~= #panels
+        or syncs.flight ~= flightTask
+        or syncs.flightTasks ~= flightTasks
     then
         context.tasksDirty = nil
-        sync = {
+        syncs = {
             order = order,
             services = #order,
             panels = panels,
             entries = #panels,
-            hidden = hidden,
             flight = flightTask,
             flightTasks = flightTasks,
         }
-        context.taskSync = sync
-        local wanted = {}
-        if flightTask then
-            wanted[1] = flightTask
-            for index = 1, #flightTasks do
-                if not flightTasks[index].failed then
-                    wanted[#wanted + 1] = flightTasks[index]
-                end
+        context.taskSyncs = syncs
+    end
+    hidden = hidden == true
+    local current = syncs[hidden]
+    if not current or current ~= sync then
+        if not current then
+            -- The few flight tasks and services are collected at once, and those
+            -- still wanted stay enrolled with their place in line, as serviceTask
+            -- wakes or retimes them; the panel tasks come back in batches.
+            local flights = flightTask and #flightTasks + 1 or 0
+            current = {
+                hidden = hidden,
+                flight = flightTask,
+                flightTasks = flightTasks,
+                order = order,
+                panels = panels,
+                owner = owner,
+                sources = flights + #order + #panels,
+                collected = flights + #order,
+                applied = 0,
+                reapply = 0,
+                cursor = 1,
+                wanted = {},
+                keep = {},
+            }
+            local wanted = current.wanted
+            for index = 1, current.collected do
+                collectTasks(context, current, index, wanted)
             end
-            if owner.schedulers then
-                owner.schedulers[scheduler] = true
+            for index = 1, #wanted do
+                current.keep[wanted[index]] = true
             end
+            syncs[hidden] = current
+        else
+            current.reapply = current.applied
         end
-        for index = 1, #order do
-            local instance = order[index]
-            if not instance.failed then
-                wanted[#wanted + 1] = serviceTask(context, instance, registry, support)
-            end
-        end
-        for index = 1, #panels do
-            local entry = panels[index]
-            local module = entry.module
-            if not entry.failed then
-                entry.dispatched = panelCosts
-                if not hidden and type(rawget(module, "refresh")) == "function" then
-                    local task = panelTask(context, entry, "refreshTask", "refresh")
-                    task.due = entry.nextRefresh or 0
-                    wanted[#wanted + 1] = task
-                end
-                if hidden and type(rawget(module, "background")) == "function" then
-                    wanted[#wanted + 1] = panelTask(context, entry, "backgroundTask", "background")
-                end
-                -- The panel host recosts tasks after each dispatch; new tasks and instances start here.
-                local tasks = (entry.refreshTask and 1 or 0) + (entry.backgroundTask and 2 or 0)
-                if entry.costedTasks ~= tasks or entry.costedInstance ~= entry.instance then
-                    panelCosts(entry)
-                    entry.costedTasks, entry.costedInstance = tasks, entry.instance
-                end
-            end
-        end
-        local keep = {}
-        for index = 1, #wanted do
-            keep[wanted[index]] = true
-        end
-        local enrolled = context.enrolledTasks or NONE
+        local enrolled, keep, drop = sync and sync.wanted or context.enrolledTasks or NONE, current.keep, {}
         for index = 1, #enrolled do
             if not keep[enrolled[index]] then
-                scheduler.remove(enrolled[index])
+                drop[enrolled[index]] = true
             end
         end
-        context.enrolledTasks = wanted
-    elseif sync.servicesHeld == servicesHeld and sync.panelsHeld == panelsHeld then
-        return
+        removed = scheduler.withdraw(drop)
+        sync = current
+        context.taskSync, context.enrolledTasks = sync, nil
+    elseif sync.servicesHeld ~= servicesHeld or sync.panelsHeld ~= panelsHeld then
+        -- Held work leaves the list at once, so idle callbacks never pass
+        -- over it; work a hold released comes back a batch per callback.
+        local serviceGate, panelGate, drop = context.serviceGate, context.panelGate, {}
+        for index = 1, sync.applied do
+            local task = sync.wanted[index]
+            local gate = task.hold
+            if gate == serviceGate and servicesHeld or gate == panelGate and panelsHeld then
+                drop[task] = true
+            end
+        end
+        removed = scheduler.withdraw(drop)
+        sync.reapply = sync.applied
+    elseif sync.applied == #sync.wanted and sync.collected == sync.sources and sync.reapply == 0 then
+        return 0
     end
-    -- Held work leaves the list, so idle callbacks never pass over it; a
-    -- hold that comes or goes only moves the tasks behind its gate.
     sync.servicesHeld, sync.panelsHeld = servicesHeld, panelsHeld
     local serviceGate, panelGate = context.serviceGate, context.panelGate
-    local wanted = context.enrolledTasks
-    for index = 1, #wanted do
-        local task = wanted[index]
-        local gate = task.hold
-        if gate == serviceGate and servicesHeld or gate == panelGate and panelsHeld then
-            scheduler.remove(task)
-        elseif not scheduler.has(task) then
-            if task.event == "refresh" then
-                task.due = task.owner.nextRefresh or 0
+    local wanted, work = sync.wanted, 0
+    while work < SYNC_BATCH do
+        local task
+        if sync.applied < #wanted then
+            sync.applied = sync.applied + 1
+            task = wanted[sync.applied]
+        elseif sync.collected < sync.sources then
+            sync.collected = sync.collected + 1
+            local before = #wanted
+            collectTasks(context, sync, sync.collected, wanted)
+            for index = before + 1, #wanted do
+                sync.keep[wanted[index]] = true
             end
-            scheduler.add(task)
+        elseif sync.reapply > 0 then
+            -- Tasks a previous visit enrolled, taken in turn from where that
+            -- visit stopped.
+            sync.reapply = sync.reapply - 1
+            local cursor = sync.cursor > sync.applied and 1 or sync.cursor
+            task, sync.cursor = wanted[cursor], cursor + 1
+        else
+            break
         end
+        if task then
+            local gate = task.hold
+            local held = gate == serviceGate and servicesHeld or gate == panelGate and panelsHeld
+            if not held and not scheduler.has(task) then
+                if task.event == "refresh" then
+                    task.due = task.owner.nextRefresh or 0
+                end
+                scheduler.add(task)
+            end
+        end
+        work = work + 1
     end
+    return work + removed
 end
 
 --- Run the enrolled tasks in order of due tick, then show any failure.
-local function runTasks(context, hidden)
+--- Enrolling or withdrawing a task beyond the first few costs about half a
+--- slot, taken from this callback.
+local function runTasks(context, hidden, enrolled)
     local scheduler = context.scheduler
-    scheduler.run(getTime(), scheduler.budget.capacity, hidden or false)
+    local capacity = scheduler.budget.capacity - math.max(enrolled - FREE_ENROLMENTS + 1, 0) // 2
+    scheduler.run(getTime(), capacity > 0 and capacity or 0, hidden or false)
     context.remainingSlots = scheduler.remaining
     if context.schedulerFailed then
         context.schedulerFailed = nil
@@ -1904,7 +2030,7 @@ local function openModelSettings(context)
     local suspended = context.editorUi ~= nil
     if suspended then
         context.editorStash = context.editorSession
-        context.editorUiModule.close(context, false)
+        context.editorUiModule.close(context)
         context.editorController.restorePreview(context)
         context.editorSession = nil
     end
@@ -2016,6 +2142,9 @@ local function prepareAeroMenu(context)
             end,
             editing = function()
                 return context.editorUi ~= nil
+            end,
+            gridSize = function()
+                return context.editorUiModule.openGridSize(context)
             end,
         }
     end
@@ -2326,6 +2455,29 @@ local function hintStep(task)
     task.host.dashboardLifecycle.updateEmptyHint(task.host)
 end
 
+local function deriveReady(task)
+    local context = task.host
+    return context.debriefDerivePending ~= nil and not context.stage and not context.reloadState
+end
+
+local function deriveStep(task)
+    local context = task.host
+    local module = context.debriefDerivePending
+    -- The recorder is configured in a turn of its own once the tiles are in.
+    if context.debriefDerived ~= context.document then
+        if context.deriveDebrief(context, module) then
+            context.debriefDerived = context.document
+        end
+        return
+    end
+    context.debriefDerived = nil
+    context.configureDebrief(context)
+    if context.debriefDeriveFailed == context.document then
+        ensureShell(context)
+        showErrors(context)
+    end
+end
+
 --- Foreground work without a scheduler: only a failed runtime's error page.
 local function advanceForeground(context)
     if context.runtimeFailed then
@@ -2447,11 +2599,13 @@ local function editorCost(context)
         and not state.saving
     then
         local capacity = context.scheduler.budget.slots
-        if state.drawerBuild then
+        if state.drag and state.drag.pending then
+            return math.min(20, capacity)
+        elseif state.drawerBuild then
             -- Finalization also renders the editor; only individual rows are
             -- cheap. The debrief page has no editor to render.
             return context.settingsUiModule.cost(state.drawerView, capacity, state.debrief and 4 or capacity)
-        elseif state.buildStage and state.buildStage <= 9 then
+        elseif state.buildStage and not state.resetGrid and state.buildStage <= (state.buildLimit or 9) then
             return math.min(12, capacity)
         end
     end
@@ -2496,6 +2650,8 @@ local function inputStep(task)
     end
     if context.aeroMenuModule and context.aeroMenuModule.handle(context, widgetEvent, touchState) then
         context.editorPress = nil
+        -- The menu took this press's tap; its trailing TAP must not reach panels.
+        context.touchTapHandled = true
         return
     end
     -- Hold timing uses arrival time, not the deferred grant's time.
@@ -2567,6 +2723,9 @@ end
 local DEBRIEF_SLOT_INSTRUCTIONS = 500
 -- Slots per debrief build step: one tile (about 10k instructions) or curves.
 local DEBRIEF_SLOTS = 20
+-- Slots per debrief derivation turn: a few panels' readings, or configuring
+-- the recorder once they are in.
+local DERIVE_SLOTS = 12
 -- Slots per pill update: a few measured texts and objects.
 local DEBRIEF_PILL_SLOTS = 8
 -- Slots per scroll bar fade step: an opacity change per segment.
@@ -2679,7 +2838,7 @@ local LOAD_STAGE_COST = {
     ["read"] = 8,
     ["services"] = 8,
     ["header"] = 8,
-    ["header-finalize"] = 8,
+    ["header-finalize"] = 12,
     ["panels"] = 8,
     ["debrief"] = 12,
     ["load-complete"] = 8,
@@ -2735,6 +2894,10 @@ local function hostReady(task, _, hidden)
     task.cost = slots
     if kind == "load" then
         task.cost = math.min(LOAD_STAGE_COST[context.stage] or slots, slots)
+        if context.stage == "debrief" and type(context.debriefDeriving) == "table" then
+            -- Deriving walks every panel, so it takes a callback of its own.
+            task.cost = slots
+        end
         return context.stage == "retained-release" or loadReady(context, hidden)
     elseif kind == "rebuild" then
         task.cost = 4
@@ -2850,8 +3013,8 @@ local function hostWork(task, _, _, hidden)
     else
         local state, session = context.editorUi, context.editorSession
         if state then
-            local keep = kind == "suspend" or session and session.dirty and not state.buildStage
-            context.editorUiModule.close(context, false)
+            local keep = kind == "suspend" or session and session.dirty and not session.copying
+            context.editorUiModule.close(context)
             context.editorController.restorePreview(context)
             context.editorSession = nil
             context.editorStash = keep and session or nil
@@ -2930,6 +3093,7 @@ local HOST_TASKS = {
     hostTask = { "host", hostReady, hostWork },
     debriefBuildTask = { "debrief build", debriefBuildReady, debriefBuildStep, DEBRIEF_SLOTS, true },
     hintTask = { "empty hint", hintReady, hintStep, nil, true },
+    deriveTask = { "debrief derive", deriveReady, deriveStep, DERIVE_SLOTS, true },
     debriefBarTask = { "debrief scroll bar", debriefBarReady, debriefBarStep, DEBRIEF_BAR_SLOTS, true },
     debriefPillTask = { "debrief pill", debriefPillReady, debriefPillStep, DEBRIEF_PILL_SLOTS, true },
 }
@@ -2985,6 +3149,9 @@ local function enrolHost(context, now, hidden)
     if debriefBuildDue(context) then
         wanted = want(context, wanted, "debriefBuildTask", stamp)
     end
+    if context.debriefDerivePending then
+        wanted = want(context, wanted, "deriveTask", stamp)
+    end
     if not hidden and emptyHintStale(context) then
         wanted = want(context, wanted, "hintTask", stamp)
     end
@@ -3008,12 +3175,16 @@ end
 
 local function runCallback(context, hidden, widgetEvent, touchState)
     context.foreground = not hidden
+    -- EdgeTX finishes clearing native children between callbacks.
+    if context.editorScreen then
+        context.editorScreen.clearing = nil
+    end
     if context.initializing then
         if not hidden then
             event(context, widgetEvent, touchState)
         end
         context.scheduler.add(context.initializationTask)
-        runTasks(context, hidden)
+        runTasks(context, hidden, 0)
         context.scheduler.remove(context.initializationTask)
         return
     end
@@ -3064,9 +3235,9 @@ local function runCallback(context, hidden, widgetEvent, touchState)
         end
         flightCost(flightTask)
     end
-    syncTasks(context, hidden, flightTask, owner)
+    local enrolled = syncTasks(context, hidden, flightTask, owner)
     enrolHost(context, getTime(), hidden)
-    runTasks(context, hidden)
+    runTasks(context, hidden, enrolled)
     if not hidden and context.inputQueue and context.inputHandled then
         table.remove(context.inputQueue, 1)
         if #context.inputQueue == 0 then

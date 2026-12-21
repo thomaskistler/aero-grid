@@ -4,7 +4,7 @@
 
 If a panel shows no reading or an unexpected value:
 
-1. Open the panel's settings using its **gear** icon while editing. If it has
+1. Open the panel's settings by tapping it while editing. If it has
    a **Source** setting, check that you selected the value you want to display.
 2. For a telemetry reading, check that the receiver is connected and the
    sensor appears on the radio's **Telemetry** page.
