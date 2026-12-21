@@ -22,3 +22,5 @@ Palette
 review-output
 review-chart
 debrief
+Grid6
+Grid8

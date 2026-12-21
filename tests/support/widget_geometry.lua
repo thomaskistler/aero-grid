@@ -20,6 +20,9 @@ end
 
 local function drawnBoxes(entry)
     local found = {}
+    if entry.container and entry.container.hidden then
+        return found
+    end
     local root = entry.instance.panel and entry.instance.panel.root
     local compassFurniture = {}
     local backgrounds = {}
@@ -129,8 +132,9 @@ local function drawnBoxes(entry)
                         h = child.properties.h or 0,
                     }, clip)
                 end
+                -- A hidden object hides everything inside it.
+                walk(child, x, y, inner)
             end
-            walk(child, x, y, inner)
         end
     end
 
@@ -239,12 +243,16 @@ local function assertMenuClear(label, context)
                     label .. ' draws "' .. text .. '" under the EdgeTX menu button at ' .. x .. "," .. y
                 )
             end
-            walk(child, x, y)
+            if not child.hidden then
+                walk(child, x, y)
+            end
         end
     end
     for _, entry in ipairs(context.panels) do
         local bounds = boundsOf(entry)
-        walk(entry.container, bounds.x, bounds.y)
+        if not entry.container.hidden then
+            walk(entry.container, bounds.x, bounds.y)
+        end
     end
 end
 

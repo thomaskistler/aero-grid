@@ -126,4 +126,5 @@ local scalarEntry = entry({
     end,
 }, 17)
 run({ scalarEntry })
-assert(scalarRefreshes == 32 and not scalarEntry.failed, "non-table panel state remains supported")
+-- Each one-slot turn also pays 0.75 slot of turn overhead.
+assert(scalarRefreshes == 17 and not scalarEntry.failed, "non-table panel state remains supported")

@@ -11,12 +11,13 @@ fixture.pump(context, 20)
 local factory, broker = context.flightFactory, context.flightFactory.broker
 local member, revision = factory.members[context], factory.revision
 local closed, restored, flightSteps = 0, 0, 0
-context.editorSession, context.editorStash, context.editorUi = {}, {}, { saving = {} }
+local editorUiModule, restorePreview = context.editorUiModule, context.editorController.restorePreview
+local staleSession = { dirty = true }
+context.editorSession, context.editorStash, context.editorUi = staleSession, {}, { saving = {} }
 context.openRequest = { kind = "model settings", page = context.page, modelFilename = model.getInfo().filename }
 context.editorUiModule = {
-    close = function(_, discard)
+    close = function()
         assert(context.optionsTask.cost == context.scheduler.budget.capacity)
-        assert(discard == true, "changing native options discards the old draft and any unfinished save")
         closed = closed + 1
         context.editorUi = nil
     end,
@@ -68,6 +69,16 @@ context.flightTask = nil
 fixture.pump(context, 150)
 assert(not context.stage and not context.reloadState and #context.errors == 0, table.concat(context.errors, "\n"))
 assert(context.document and #context.document.panels > 0, "the deferred option change must finish loading")
+
+-- The editor reopens on the new layout, not the discarded draft.
+context.editorUiModule, context.editorController.restorePreview = editorUiModule, restorePreview
+context.editorController.openEditor(context)
+assert(fixture.pumpUntil(context, function()
+    return context.editorUi and not context.editorUi.buildStage
+end, 300))
+local session = context.editorSession
+assert(session ~= staleSession and not session.dirty and not context.editorUi.saving)
+assert(#session.draft.panels == #context.document.panels, "the reopened draft is the new layout")
 
 fixture.lvglMock.setFullScreen(false)
 local startup = fixture.createLoaded(nil, { Layout = "Empty", Theme = "modern-dark" })

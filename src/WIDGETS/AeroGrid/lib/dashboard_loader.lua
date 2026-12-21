@@ -94,8 +94,9 @@ function module.new(dependencies)
     ---@param placement table
     ---@return AeroGridRect? rect
     ---@return string? error
-    local function panelRect(context, placement)
-        return context.grid.rect(context.zone, placement, 4, 4, 4)
+    local function panelRect(context, placement, dimensions)
+        dimensions = dimensions or context.document.grid
+        return context.grid.rect(context.zone, placement, dimensions.columns, dimensions.rows, 4)
     end
 
     --- The part of one placement's own rectangle the menu button covers.
@@ -126,11 +127,14 @@ function module.new(dependencies)
             return nil
         end
 
-        return {
-            w = width < rect.w and width or rect.w,
-            h = height < rect.h and height or rect.h,
-            side = placement.rowSpan == 1,
-        }
+        width = width < rect.w and width or rect.w
+        height = height < rect.h and height or rect.h
+        -- A one-row panel keeps the button beside its content, unless the button
+        -- only clips its top edge and stepping below it leaves more room.
+        local side = placement.rowSpan == 1 and (rect.w - width - 4) * rect.h >= rect.w * (rect.h - height)
+        -- Nothing fits beside the button or below it: the panel is hidden
+        -- while the button is drawn.
+        return { w = width, h = height, side = side, covered = not side and height >= rect.h or nil }
     end
 
     --- Assemble the shared objects handed to one panel.
@@ -141,7 +145,8 @@ function module.new(dependencies)
     ---@param context AeroGridContext
     ---@param placement table
     ---@return table services
-    local function buildServices(context, placement, preview)
+    ---@return table at Placement and grid the frame reservation follows.
+    local function buildServices(context, placement, preview, dimensions)
         local builder = context.themeBuilder
         local theme = context.theme
         local registry = context.serviceRuntime
@@ -156,9 +161,13 @@ function module.new(dependencies)
         -- that moves is picked up by the update that follows it.
         -- Always bound: a panel built in fullscreen, where nothing is reserved, is
         -- still shown in App mode later. Saving an edit updates `placement` in place.
+        -- An editor preview moves the panel, so it updates `at` to the previewed geometry.
+        local at = { placement = placement, grid = dimensions }
         builder = setmetatable({
             frame = function(resolved, rect, fonts, reserved, badgeText)
-                return context.themeBuilder.frame(resolved, rect, fonts, reservedFor(context, placement), badgeText)
+                local where = at.placement
+                local reservation = reservedFor(context, where, panelRect(context, where, at.grid))
+                return context.themeBuilder.frame(resolved, rect, fonts, reservation, badgeText)
             end,
         }, { __index = context.themeBuilder })
 
@@ -212,7 +221,8 @@ function module.new(dependencies)
             chartColumns = context.chartColumns,
             chartColumnsRenderer = context.chartColumnsRenderer,
             flight = byId.flight,
-        }
+        },
+            at
     end
 
     --- Register a saved panel's thresholds with telemetry; no module clears them.
@@ -235,7 +245,7 @@ function module.new(dependencies)
     --- Instantiate one validated placement.
     ---@param context AeroGridContext
     ---@param placement table
-    local function buildPanel(context, placement, container, preview)
+    local function buildPanel(context, placement, container, preview, dimensions)
         local host = context.panelHost
 
         --- Record a placement that will not be built, and why.
@@ -279,7 +289,7 @@ function module.new(dependencies)
             return reject("panel does not support span " .. host.spanName(placement.colSpan, placement.rowSpan))
         end
 
-        local rect, rectError = panelRect(context, placement)
+        local rect, rectError = panelRect(context, placement, dimensions)
         if not rect then
             return reject(rectError)
         end
@@ -314,7 +324,7 @@ function module.new(dependencies)
             end
         end
 
-        local services = buildServices(context, placement, preview == true)
+        local services, frameAt = buildServices(context, placement, preview == true, dimensions)
         services.preview = preview == true
         local ok, instance =
             pcall(panel.create, container, { x = 0, y = 0, w = rect.w, h = rect.h }, settings, services)
@@ -325,6 +335,10 @@ function module.new(dependencies)
 
         if ok then
             local interval = host.refreshInterval(panel)
+            local reserved = reservedFor(context, placement, rect)
+            if reserved and reserved.covered then
+                lvgl.hide(container)
+            end
             context.panels[#context.panels + 1] = {
                 placement = placement,
                 module = panel,
@@ -333,7 +347,8 @@ function module.new(dependencies)
                 container = container,
                 -- What the panel was last laid out for; reflow skips an unchanged frame.
                 rect = rect,
-                reserved = reservedFor(context, placement, rect),
+                reserved = reserved,
+                frameAt = frameAt,
                 -- Boxes built in fullscreen stay touchable in App mode.
                 builtFullscreen = isFullScreen() or nil,
                 interval = interval,
@@ -353,6 +368,7 @@ function module.new(dependencies)
 
     --- Lines tokenized per widget callback.
     local TOKENIZE_LINES = 24
+    local HEADER_TOKENS = 320
 
     local function completeLoad(context, failed)
         context.pending, context.pendingIndex = nil, nil
@@ -535,6 +551,7 @@ function module.new(dependencies)
 
             context.source = content
             context.tokens = {}
+            context.headerScan = nil
             context.readPosition = 1
             context.readLine = 1
             context.stage = "tokenize"
@@ -571,25 +588,36 @@ function module.new(dependencies)
             if not tokens then
                 return fail("layout tokens are missing")
             end
-            -- Split the panel sequence out so the document itself stays small.
-            local header, panelsIndex, panelsIndent = {}, nil, nil
-            local index = 1
-
-            while index <= #tokens do
-                local token = tokens[index]
-                if token.indent == 0 and string.match(token.content, "^panels:") then
-                    panelsIndex = index + 1
-                    index = index + 1
-                    -- Skip the sequence body; it is parsed one entry at a time later.
-                    while index <= #tokens and tokens[index].indent > 0 do
-                        panelsIndent = panelsIndent or tokens[index].indent
-                        index = index + 1
-                    end
-                else
-                    header[#header + 1] = token
-                    index = index + 1
-                end
+            -- Split the panel sequence out so the document itself stays small,
+            -- a bounded number of tokens per step since a dense layout has thousands.
+            local scan = context.headerScan
+            if not scan then
+                scan = { header = {}, index = 1 }
+                context.headerScan = scan
             end
+            local header, index = scan.header, scan.index
+            local stop = math.min(#tokens, index + HEADER_TOKENS - 1)
+
+            while index <= stop do
+                local token = tokens[index]
+                if scan.inPanels and token.indent > 0 then
+                    -- Skip the sequence body; it is parsed one entry at a time later.
+                    scan.panelsIndent = scan.panelsIndent or token.indent
+                elseif token.indent == 0 and string.match(token.content, "^panels:") then
+                    scan.panelsIndex = index + 1
+                    scan.inPanels = true
+                else
+                    scan.inPanels = nil
+                    header[#header + 1] = token
+                end
+                index = index + 1
+            end
+            scan.index = index
+            if index <= #tokens then
+                return true
+            end
+            context.headerScan = nil
+            local panelsIndex, panelsIndent = scan.panelsIndex, scan.panelsIndent
 
             if not panelsIndex then
                 return fail("panels must be a sequence")
@@ -601,6 +629,10 @@ function module.new(dependencies)
             end
 
             local validated, headerErrors, sourceVersion = context.layoutValidator.validateHeader(document)
+            local screenError = validated and context.grid.sizeError(validated.grid.columns)
+            if screenError then
+                headerErrors = { screenError }
+            end
             if not validated or #(headerErrors or {}) > 0 then
                 local reason = table.concat(headerErrors or { "unsupported layout header" }, "; ")
                 if recoverLayout(context, reason) then
@@ -895,8 +927,8 @@ function module.new(dependencies)
             return true
         end
 
-        -- Deriving a debrief loads its module in one step and derives the
-        -- tiles in the next.
+        -- Deriving a debrief loads its module in one step, derives the tiles
+        -- a few panels per step, and configures the recorder in a last one.
         if stage == "debrief" then
             local module = context.debriefDeriving
             if module == true then
@@ -906,7 +938,10 @@ function module.new(dependencies)
                     return true
                 end
             elseif module then
-                context.deriveDebrief(context, module)
+                if context.deriveDebrief(context, module) then
+                    context.debriefDeriving = false
+                end
+                return true
             end
             context.debriefDeriving = nil
             if context.configureDebrief then
@@ -949,7 +984,8 @@ function module.new(dependencies)
                 context.itemNumber,
                 context.grid,
                 context.document.panels,
-                context.identifiers
+                context.identifiers,
+                context.document.grid
             )
             if valid then
                 context.identifiers[placement.id] = true
@@ -1016,6 +1052,7 @@ function module.new(dependencies)
         context.notices = {}
         context.errorLabel = nil
         context.tokens = nil
+        context.headerScan = nil
         context.source = nil
         context.document = nil
         context.layoutSourceVersion = nil
@@ -1024,6 +1061,8 @@ function module.new(dependencies)
         context.pendingIndex = nil
         context.loadConfigured = nil
         context.debriefDeriving = nil
+        context.debriefJob = nil
+        context.debriefDerivePending = nil
         context.debriefGenerated = nil
         context.derivedDebrief = nil
         context.pendingPlacement = nil

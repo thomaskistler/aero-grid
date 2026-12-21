@@ -166,21 +166,63 @@ local function show(context, state, target)
     end)
 end
 
---- The draft's thresholds, which decide each reading's statistic.
-local function thresholds(state)
+--- Derive tiles from the draft's panels a step per callback: first their
+--- thresholds, which decide each reading's statistic, then the tiles. Until
+--- done `command` is queued again and this returns false; then it returns
+--- true and the derived section.
+local function derive(state, command)
+    local job = state.deriveJob
+    if not job or job.command ~= command then
+        job = { command = command, panels = state.session.draft.panels }
+        state.deriveJob = job
+    end
+    state.drawerPending = command
     local lookup = state.handlers.debriefThresholds
-    return lookup and lookup(state.session.draft.panels)
+    if not job.thresholdsDone then
+        if lookup then
+            job.thresholdsDone, job.map = lookup(job)
+        else
+            job.thresholdsDone = true
+        end
+        return false
+    end
+    if not job.derivation then
+        local module = state.session.layout.debrief()
+        if not module then
+            state.drawerPending, state.deriveJob = nil, nil
+            return true, nil
+        end
+        job.module, job.derivation = module, module.beginDerive(job.panels, nil, job.map)
+        return false
+    end
+    local section = job.module.stepDerive(job.derivation)
+    if not section then
+        return false
+    end
+    state.drawerPending, state.deriveJob = nil, nil
+    return true, section
 end
 
 --- Open the tile list. A derived debrief follows the draft's panels.
-function page.open(context, state)
-    state.handlers.editor.deriveDebrief(state.session, thresholds(state))
+function page.open(context, state, command)
+    if state.session.debriefDerived then
+        local ready, section = derive(state, command)
+        if not ready then
+            return
+        end
+        -- The list is shown in the next callback.
+        if section and state.handlers.editor.deriveDebrief(state.session, section) then
+            state.drawerPending = { action = "list" }
+            return
+        end
+    end
     show(context, state, { kind = "list" })
 end
 
 --- Rebuild the tiles from the dashboard's panels, asking first when that
 --- replaces tiles.
-local function fill(context, state, confirmed)
+local function fill(context, state, command)
+    local confirmed = command.confirmed
     if #tiles(state) > 0 and not confirmed and type(lvgl.confirm) == "function" then
         local generation = state.drawerGeneration
         lvgl.confirm({
@@ -194,15 +236,19 @@ local function fill(context, state, confirmed)
         })
         return true
     end
+    local ready, section = derive(state, command)
+    if not ready then
+        return true
+    end
     local panels = state.session.draft.panels
-    local count, err = state.handlers.editor.editDebrief(state.session, "fill", panels, nil, thresholds(state))
+    local count, err = state.handlers.editor.editDebrief(state.session, "fill", panels, nil, nil, section)
     if not count then
         return count, err
     end
     if count == 0 then
         state.status = page.FILL_EMPTY
     end
-    show(context, state, { kind = "list" })
+    state.drawerPending = { action = "list" }
     return true
 end
 
@@ -258,7 +304,7 @@ function page.advance(context, state)
     local target = state.debriefTarget or { kind = "list" }
     local editor, ok, err = state.handlers.editor, true, nil
     if command.action == "open" then
-        page.open(context, state)
+        page.open(context, state, command)
     elseif command.action == "list" then
         show(context, state, { kind = "list" })
     elseif command.action == "back" then
@@ -289,7 +335,7 @@ function page.advance(context, state)
     elseif command.action == "choice" then
         ok, err = itemCommand(context, state, command)
     elseif command.action == "fill" then
-        ok, err = fill(context, state, command.confirmed)
+        ok, err = fill(context, state, command)
     elseif command.action == "append" and target.kind == "list" then
         ok, err = editor.editDebrief(state.session, "addTile")
         if ok then

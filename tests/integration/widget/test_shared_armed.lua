@@ -213,7 +213,7 @@ local liveDraft = assert(first.editorSession)
 assert(editor.setValue(liveDraft, "label", "UNSAVED"))
 save(second, 0)
 assert(first.editorSession == liveDraft and liveDraft.dirty, "another dashboard's arming Save preserves layout drafts")
-first.editorUiModule.close(first, false)
+first.editorUiModule.close(first)
 first.editorController.restorePreview(first)
 first.editorSession = nil
 equal(owner.document.armed, "")

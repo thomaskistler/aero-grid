@@ -50,8 +50,8 @@ session reset, and the flight-status output used with your own sounds.
 
 ## Understand layouts
 
-A **dashboard** is AeroGrid on a radio screen. A **layout** defines its panels,
-their positions and sizes, and their settings, including sources and alarms.
+A **dashboard** is AeroGrid on a radio screen. A **layout** defines its grid size,
+panels, their positions and sizes, and their settings, including sources and alarms.
 Choose a layout to decide what that dashboard displays.
 
 | Layout | Purpose |

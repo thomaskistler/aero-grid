@@ -336,7 +336,10 @@ for catalogIndex, item in ipairs(editor.CATALOG) do
     end
     menu.set(assert(saveIndex, "Save missing"))
     untilReady(function()
-        return not context.editorUi and not context.stage and not context.reloadState
+        return not context.editorUi
+            and not context.stage
+            and not context.reloadState
+            and not context.debriefDerivePending
     end, "save/apply did not finish")
     same(loaded(), expected)
     running()

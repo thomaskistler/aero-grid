@@ -367,10 +367,9 @@ function navigation.regionsFor(theme, themeBuilder, rect, layout, fonts, sample)
             valueCentre = frame.pad + math.floor(valueWidth / 2)
             tapeX = frame.pad + valueWidth + 8
             tapeWidth = rect.w - math.max(rect.w - frame.pad - frame.content, math.ceil(rect.w * 0.1)) - tapeX
-            tapeFont = SMLSIZE
-            tapeHeight = 23 + themeBuilder.fontHeight(tapeFont)
             valueRoom = math.max(1, rowsTop - frame.top - 4)
-            tapeHeight = math.min(tapeHeight, valueRoom)
+            tapeFont = valueRoom >= 23 + themeBuilder.fontHeight(SMLSIZE) and SMLSIZE or TINSIZE
+            tapeHeight = 23 + themeBuilder.fontHeight(tapeFont)
             tapeY = frame.top + math.floor((valueRoom - tapeHeight) / 2)
         else
             local inset = math.max(frame.pad, rect.w - frame.pad - frame.content, math.ceil(rect.w * 0.1))

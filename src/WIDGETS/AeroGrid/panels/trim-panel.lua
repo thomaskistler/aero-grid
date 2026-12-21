@@ -169,6 +169,12 @@ function trimPanel.regionsFor(theme, themeBuilder, rect, fonts, settings)
     local reserved = showValue and readoutWidth + 4 or 0
     local verticalInset = showValue and math.max(0, math.ceil((readoutHeight - BAR_THICKNESS) / 2)) or 0
     local side = math.max(BAR_THICKNESS, math.min(frame.content - reserved, available - 2 * verticalInset))
+    -- Each readout centres on its bar: top, middle and bottom of the square.
+    -- Below two readout heights the neighbours overlap.
+    if showValue and side < readoutHeight * 2 then
+        showValue, reserved, verticalInset = false, 0, 0
+        side = math.max(BAR_THICKNESS, math.min(frame.content, available))
+    end
     local left = frame.pad + math.floor((frame.content - reserved - side) / 2)
     top = top + math.floor((available - side) / 2)
     local width, height = side, side
@@ -189,7 +195,7 @@ function trimPanel.regionsFor(theme, themeBuilder, rect, fonts, settings)
         centreY = top + math.floor(side / 2),
         cells = {
             {
-                x = left,
+                x = left + BAR_THICKNESS + 2,
                 y = top,
                 textWidth = showValue and readoutWidth or math.floor(width / 2),
                 captionY = top + BAR_THICKNESS + 2,
@@ -213,7 +219,7 @@ function trimPanel.regionsFor(theme, themeBuilder, rect, fonts, settings)
                 barHeight = barLength,
             },
             {
-                x = left,
+                x = left + BAR_THICKNESS + 2,
                 y = bottom,
                 textWidth = showValue and readoutWidth or math.floor(width / 2),
                 captionY = bottom - labelHeight - 2,

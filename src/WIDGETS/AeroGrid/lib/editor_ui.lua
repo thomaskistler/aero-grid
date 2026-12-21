@@ -41,25 +41,29 @@ local function keyMatches(event, name)
     return false
 end
 
-local function render(context, state)
-    if state.debrief then
-        return
-    end
+local function placementRect(state, placement)
+    local columns = state.session.draft.grid.columns
+    local first = state.cells[placement.row * columns + placement.col + 1].rect
+    local last = state.cells[(placement.row + placement.rowSpan - 1) * columns + placement.col + placement.colSpan].rect
+    return { x = first.x, y = first.y, w = last.x + last.w - first.x, h = last.y + last.h - first.y }
+end
+
+local function syncControls(state)
     local placements = state.session.draft.panels
+    local count = math.max(state.panelCount or 0, #placements)
     local changed = state.panelCount ~= #placements
     state.panelCount = #placements
-    local previewed, previewError = state.handlers.preview(state.session.draft)
-    if not previewed then
-        state.status, state.statusError = tostring(previewError), true
-        state.handlers.logError("preview geometry", previewError)
-    end
-    for index, preview in ipairs(state.previews) do
+    for index = 1, count do
+        local preview = state.previews[index]
         local placement = placements[index]
         local existing = placement and state.existing[placement.id] == placement.type
-        visible(preview.background, placement ~= nil and not existing)
-        visible(preview.text, placement ~= nil and not existing)
+        local placeholder = placement ~= nil and not existing
+        if preview.visible ~= placeholder then
+            visible(preview.background, placeholder)
+            visible(preview.text, placeholder)
+            preview.visible = placeholder
+        end
         local controls = state.controls[index]
-        visible(controls.gearBackground, placement ~= nil and state.mode == "menu")
         if placement then
             local previous = controls.placement
             if
@@ -71,7 +75,7 @@ local function render(context, state)
                 or previous.rowSpan ~= placement.rowSpan
             then
                 changed = true
-                local rect = assert(context.grid.rect(context.zone, placement, 4, 4, 4))
+                local rect = placementRect(state, placement)
                 controls.rect = rect
                 controls.placement = {
                     id = placement.id,
@@ -80,7 +84,6 @@ local function render(context, state)
                     colSpan = placement.colSpan,
                     rowSpan = placement.rowSpan,
                 }
-                controls.gearBackground:set({ x = rect.x + rect.w - 28, y = rect.y + 4 })
             end
             if not existing then
                 local rect = controls.rect
@@ -99,8 +102,21 @@ local function render(context, state)
     end
     if changed then
         local first = state.handlers.editor.availablePositions(state.session, 1, 1)[1]
-        state.addRect = first and assert(context.grid.rect(context.zone, first, 4, 4, 4)) or nil
+        state.addRect = first and placementRect(state, first) or nil
     end
+end
+
+local function render(context, state)
+    if state.debrief then
+        return
+    end
+    local previewed, previewError, more = state.handlers.preview(state.session.draft)
+    state.geometryPending = more or nil
+    if not previewed then
+        state.status, state.statusError = tostring(previewError), true
+        state.handlers.logError("preview geometry", previewError)
+    end
+    syncControls(state)
     visible(state.addPanel.root, state.addRect ~= nil and state.mode == "menu")
     if state.addRect then
         context.primitives.resizePanel(state.addPanel, state.addRect)
@@ -144,13 +160,23 @@ local function saveAndClose(context, state, name)
 end
 
 function uiModule.open(context, session, handlers)
-    local screen = lvgl.box(context.root, { x = 0, y = 0, w = context.zone.w, h = context.zone.h })
+    -- Closing only clears the screen, so reuse it while the page it was built
+    -- over lives; a rebuilt page is created above it. Its old children stay
+    -- valid until the callback ends, so a screen cleared in this callback
+    -- cannot host new ones.
+    local reused = context.editorScreen
+    local screen = reused and reused.page == context.page and not reused.clearing and reused.box
+    if not screen then
+        screen = lvgl.box(context.root, { x = 0, y = 0, w = context.zone.w, h = context.zone.h })
+        context.editorScreen = { page = context.page, box = screen }
+    end
     local state = {
         session = session,
         handlers = handlers,
         screen = screen,
         mode = "menu",
         buildStage = 1,
+        buildLimit = session.draft.grid.columns * session.draft.grid.rows / 2 + 1,
         cells = {},
         previews = {},
         controls = {},
@@ -183,6 +209,48 @@ function uiModule.advance(context)
     local state = context.editorUi
     if not state then
         return false
+    end
+    if state.session.copying then
+        state.handlers.editor.copyPanel(state.session)
+        return true
+    end
+    if state.resetGrid then
+        -- Clear in one callback and rebuild on the cleared screen in the next.
+        if state.resetGrid ~= "cleared" then
+            uiModule.close(context)
+            context.editorUi, state.resetGrid = state, "cleared"
+            return true
+        end
+        uiModule.open(context, state.session, state.handlers)
+        return true
+    end
+    if state.renderPending then
+        state.renderPending = nil
+        render(context, state)
+        return true
+    end
+    if state.geometryPending then
+        local previewed, previewError, more = state.handlers.preview(state.session.draft)
+        state.geometryPending = more or nil
+        if not previewed then
+            state.status, state.statusError = tostring(previewError), true
+            state.handlers.logError("preview geometry", previewError)
+            render(context, state)
+        end
+        return true
+    end
+    local pending = state.drag and state.drag.pending
+    if pending then
+        local editor = state.handlers.editor
+        -- A move step tests a whole grid row; a resize step tests one span.
+        local step, steps = pending.move and editor.stepMove or editor.stepResize, pending.move and 2 or 8
+        for _ = 1, steps do
+            if step(pending) then
+                state.drag.positions, state.drag.pending = pending.positions, nil
+                break
+            end
+        end
+        return true
     end
     if state.nativeInput then
         context.editorDrawerModule.applyNative(context, state)
@@ -232,7 +300,6 @@ function uiModule.advance(context)
             drawerModule.openExit(context, state)
         elseif command.action == "discard" then
             drawerModule.close(state)
-            handlers.editor.cancel(state.session)
             handlers.close(false)
         elseif command.action == "name" then
             local valid, nameError = handlers.validName(command.name)
@@ -251,7 +318,7 @@ function uiModule.advance(context)
     if state.drawerBuild ~= nil or state.drawerPending then
         local module = state.debrief and context.debriefPageModule or context.editorDrawerModule
         module.advance(context, state)
-        if state.drawerBuild == nil then
+        if state.drawerBuild == nil and not state.resetGrid then
             render(context, state)
         end
         return true
@@ -273,7 +340,8 @@ function uiModule.advance(context)
                     saving.index,
                     session.grid,
                     saving.accepted,
-                    saving.identifiers
+                    saving.identifiers,
+                    session.draft.grid
                 )
                 if not valid then
                     failed(panelError)
@@ -333,20 +401,30 @@ function uiModule.advance(context)
     if not stage then
         return false
     end
-    if stage <= 4 then
+    local dimensions = state.session.draft.grid
+    local count = dimensions.columns * dimensions.rows
+    local batches = count / 4
+    if stage <= batches then
         for index = (stage - 1) * 4 + 1, stage * 4 do
-            local col, row = (index - 1) % 4, math.floor((index - 1) / 4)
+            local col, row = (index - 1) % dimensions.columns, math.floor((index - 1) / dimensions.columns)
             state.cells[index] = {
                 col = col,
                 row = row,
                 rect = assert(
-                    context.grid.rect(context.zone, { col = col, row = row, colSpan = 1, rowSpan = 1 }, 4, 4, 4)
+                    context.grid.rect(
+                        context.zone,
+                        { col = col, row = row, colSpan = 1, rowSpan = 1 },
+                        dimensions.columns,
+                        dimensions.rows,
+                        4
+                    )
                 ),
             }
         end
-    elseif stage <= 8 then
-        for index = (stage - 5) * 4 + 1, (stage - 4) * 4 do
+    elseif stage <= batches * 2 then
+        for index = (stage - batches - 1) * 4 + 1, (stage - batches) * 4 do
             state.previews[index] = {
+                visible = false,
                 background = lvgl.rectangle(state.screen, {
                     x = 0,
                     y = 0,
@@ -357,26 +435,11 @@ function uiModule.advance(context)
                 }),
                 text = label(state.screen, { x = 0, y = 0, w = 1, h = 1 }, "", context.theme.color.text),
             }
-            local iconName = context.theme.light and "editor-configure-light.png" or "editor-configure.png"
-            local filename = context.path .. "assets/" .. iconName
-            if type(fstat) == "function" and not fstat(filename) then
-                error("editor icon missing: " .. filename)
-            end
-            local gearBackground = lvgl.rectangle(state.screen, {
-                x = 0,
-                y = 0,
-                w = 24,
-                h = 24,
-                color = context.theme.color.surfaceRaised,
-                rounded = 12,
-                filled = true,
-            })
-            state.controls[index] = {
-                gearBackground = gearBackground,
-                gear = lvgl.image(gearBackground, { x = 0, y = 0, w = 24, h = 24, file = filename, fill = false }),
-            }
+            state.controls[index] = {}
+            lvgl.hide(state.previews[index].background)
+            lvgl.hide(state.previews[index].text)
         end
-    elseif stage == 9 then
+    elseif stage == batches * 2 + 1 then
         state.addPanel = context.primitives.panel(
             state.screen,
             { x = 0, y = 0, w = 115, h = 63 },
@@ -392,7 +455,7 @@ function uiModule.advance(context)
             context.theme.color.textMuted,
             MIDSIZE
         )
-    else
+    elseif stage == batches * 2 + 2 then
         -- EdgeTX reports FIRST/SLIDE relative to the deepest clickable Window,
         -- but TAP is dashboard-local. Keep the gesture in one coordinate space.
         state.input = lvgl.box(state.screen, {
@@ -403,6 +466,9 @@ function uiModule.advance(context)
             opacity = 0,
             scrollDir = 0,
         })
+        -- Dense grids cannot also lay out every control in the final render.
+        syncControls(state)
+    else
         render(context, state)
         state.buildStage = nil
         lvgl.show(state.screen)
@@ -414,17 +480,17 @@ function uiModule.advance(context)
     return true
 end
 
-function uiModule.close(context, discard)
+function uiModule.close(context)
     local state = context.editorUi
     if not state then
         return
     end
     context.editorDrawerModule.close(state)
-    if discard then
-        state.handlers.editor.cancel(state.session)
-    end
     state.screen:clear()
     lvgl.hide(state.screen)
+    if context.editorScreen and context.editorScreen.box == state.screen then
+        context.editorScreen.clearing = true
+    end
     lvgl.show(context.page)
     context.editorUi = nil
 end
@@ -459,10 +525,10 @@ local function coordinates(context, touch)
     return x, y
 end
 
-local function gearIndex(state, x, y)
+local function panelIndex(state, x, y)
     for index, controls in ipairs(state.controls) do
         local rect = index <= #state.session.draft.panels and controls.rect
-        if rect and hit({ x = rect.x + rect.w - 32, y = rect.y, w = 32, h = 32 }, x, y) then
+        if rect and hit(rect, x, y) then
             return index
         end
     end
@@ -481,46 +547,66 @@ local function drag(context, state, event, touch)
         for index, controls in ipairs(state.controls) do
             local rect = index <= #state.session.draft.panels and controls.rect
             if rect and hit(rect, x, y) then
-                if y < rect.y + 32 and x >= rect.x + rect.w - 32 then
-                    return false
-                end
                 state.handlers.editor.select(state.session, index)
                 state.keyAdd = false
-                local cornerWidth, cornerHeight = math.min(24, rect.w / 3), math.min(24, rect.h / 3)
+                -- Each outer third of a corner resizes from it; the rest moves.
+                local cornerWidth, cornerHeight = rect.w / 3, rect.h / 3
                 local left, right = x < rect.x + cornerWidth, x >= rect.x + rect.w - cornerWidth
                 local top, bottom = y < rect.y + cornerHeight, y >= rect.y + rect.h - cornerHeight
                 if (left or right) and (top or bottom) then
-                    local positions, err = state.handlers.editor.resizePositions(state.session, left, top)
-                    if not positions then
+                    local pending, err = state.handlers.editor.beginResize(state.session, left, top)
+                    if not pending then
                         state.status, state.statusError = tostring(err), true
                         state.handlers.logError("resize", err)
                         render(context, state)
                         return true
                     end
                     state.drag = {
+                        x = x,
+                        y = y,
                         resize = true,
                         left = left,
                         top = top,
                         offsetX = x - (left and rect.x or rect.x + rect.w),
                         offsetY = y - (top and rect.y or rect.y + rect.h),
-                        positions = positions,
+                        positions = {},
+                        pending = pending,
                     }
                     return true
                 end
                 state.drag = {
+                    x = x,
+                    y = y,
                     offsetX = x - rect.x,
                     offsetY = y - rect.y,
-                    positions = assert(state.handlers.editor.movePositions(state.session)),
+                    positions = {},
+                    pending = assert(state.handlers.editor.beginMove(state.session)),
                 }
                 return true
             end
         end
     elseif matches(event, "EVT_TOUCH_SLIDE") and state.drag then
+        local drag = state.drag
+        -- Jitter within a tap's slop must not move or resize the panel.
+        if
+            not drag.started
+            and math.abs(x - drag.x) <= context.gesture.SLOP
+            and math.abs(y - drag.y) <= context.gesture.SLOP
+        then
+            return true
+        end
+        drag.started = true
         local nearest, distance
+        local columns = state.session.draft.grid.columns
         for _, position in ipairs(state.drag.positions) do
-            local rect = assert(context.grid.rect(context.zone, position, 4, 4, 4))
-            local edgeX = state.drag.resize and not state.drag.left and rect.x + rect.w or rect.x
-            local edgeY = state.drag.resize and not state.drag.top and rect.y + rect.h or rect.y
+            local first = state.cells[position.row * columns + position.col + 1].rect
+            local edgeX, edgeY = first.x, first.y
+            if state.drag.resize then
+                local last =
+                    state.cells[(position.row + position.rowSpan - 1) * columns + position.col + position.colSpan].rect
+                edgeX = state.drag.left and edgeX or last.x + last.w
+                edgeY = state.drag.top and edgeY or last.y + last.h
+            end
             local dx, dy = x - state.drag.offsetX - edgeX, y - state.drag.offsetY - edgeY
             local candidate = dx * dx + dy * dy
             if not distance or candidate < distance then
@@ -545,11 +631,34 @@ local function drag(context, state, event, touch)
                 state.status, state.statusError = tostring(err), true
                 state.handlers.logError(state.drag.resize and "resize" or "move", err)
             end
-            render(context, state)
+            state.renderPending = true
         end
         return true
     end
     return false
+end
+
+--- Open the grid size picker when the editor is idle on its grid.
+function uiModule.openGridSize(context)
+    local state = context.editorUi
+    if
+        not state
+        or state.debrief
+        or state.mode ~= "menu"
+        or state.buildStage
+        or state.saving
+        or state.previewPending
+        or state.previewRefresh
+        or state.exitCommand
+        or state.nativeInput
+        or state.drawerPending
+        or state.drawerBuild ~= nil
+    then
+        return false
+    end
+    state.drag = nil
+    state.drawerPending = { action = "grid" }
+    return true
 end
 
 function uiModule.handle(context, event, touch)
@@ -571,10 +680,10 @@ function uiModule.handle(context, event, touch)
     end
     local tap
     if context.gesture.touch(event) then
-        state.gearPress, tap = context.gesture.track(state.gearPress, event, touch)
+        state.press, tap = context.gesture.track(state.press, event, touch)
     end
     local x, y = coordinates(context, tap)
-    local target = x and (gearIndex(state, x, y) or state.addRect and hit(state.addRect, x, y) and "add")
+    local target = x and (state.addRect and hit(state.addRect, x, y) and "add" or panelIndex(state, x, y))
     if target == "add" then
         openDrawer(context, state, "add")
         return true

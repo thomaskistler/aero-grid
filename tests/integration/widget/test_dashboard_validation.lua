@@ -405,8 +405,15 @@ local function testRejectedLayouts()
         },
         { name = "empty", yaml = "", error = "empty" },
         { name = "missing", error = "file not found" },
+        {
+            name = "small-screen",
+            yaml = "version: 5\ngrid:\n  columns: 8\n  rows: 8\npanels: []\n",
+            error = "needs a screen at least 480 pixels wide",
+            width = 320,
+        },
     }
     for _, case in ipairs(cases) do
+        LCD_W = case.width
         local widgetPath = makeWidget("rejected-" .. case.name, case.yaml)
         if case.name == "missing" then
             assert(os.remove(widgetPath .. "layouts/Default.yaml"))
@@ -425,6 +432,7 @@ local function testRejectedLayouts()
         pump(context, 5)
         assertEqual(table.concat(context.errors, "\n"), joined, case.name .. " failed repeatedly")
     end
+    LCD_W = nil
 end
 
 testContractRejections()

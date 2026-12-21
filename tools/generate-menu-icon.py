@@ -13,8 +13,38 @@ ROOT = Path(__file__).resolve().parents[1]
 SIZES = {"320x240": 36, "480x272": 45, "800x480": 62}
 
 
-def asset_name(size, light=False):
-    return f"aerogrid-mark-{'light-' if light else ''}{size}.png"
+def asset_name(size, light=False, editing=False):
+    return f"aerogrid-mark-{'edit-' if editing else ''}{'light-' if light else ''}{size}.png"
+
+
+def gear_svg():
+    """The editor's cog path, cropped to its own bounds."""
+    source = (ROOT / "src/WIDGETS/AeroGrid/assets/editor-configure.svg").read_text()
+    path = re.search(r'<path [^>]*d="([^"]+)"', source)[1]
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="2 2 20 20">'
+            f'<path fill-rule="evenodd" clip-rule="evenodd" fill="#000000" d="{path}"/></svg>')
+
+
+def with_gear(artwork, gear):
+    """Put the gear in the free bottom-right corner, clear of the mark."""
+    size, side = len(artwork), len(gear)
+    left = top = size - side
+    gap = max(1, size // 30)
+    rows = [list(row) for row in artwork]
+    for y in range(size):
+        for x in range(size):
+            near = any(
+                0 <= y - top + dy < side and 0 <= x - left + dx < side
+                and gear[y - top + dy][x - left + dx][3] > 0
+                for dy in range(-gap, gap + 1) for dx in range(-gap, gap + 1))
+            if near:
+                rows[y][x] = (*rows[y][x][:3], 0)
+    for y in range(side):
+        for x in range(side):
+            alpha = gear[y][x][3]
+            if alpha:
+                rows[top + y][left + x] = (*rows[top + y][left + x][:3], alpha)
+    return rows
 
 
 def emblem_color(light=False):
@@ -78,6 +108,8 @@ def generate():
     output.mkdir(parents=True, exist_ok=True)
     assets = ROOT / "src/WIDGETS/AeroGrid/assets"
     colors = {light: emblem_color(light) for light in (False, True)}
+    gear_source = output / "gear.svg"
+    gear_source.write_text(gear_svg())
     for size in SIZES.values():
         rendered = output / f"mark-{size}.png"
         subprocess.run(["sips", "-s", "format", "png", "-z", str(size), str(size),
@@ -86,9 +118,17 @@ def generate():
         artwork = read_png(rendered)
         if len(artwork[0][0]) != 4:
             raise ValueError(f"Menu emblem must have transparent RGBA pixels: {rendered}")
+        side = round(size * 0.42)
+        gear_png = output / f"gear-{side}.png"
+        subprocess.run(["sips", "-s", "format", "png", "-z", str(side), str(side),
+                        str(gear_source), "--out", str(gear_png)], check=True,
+                       stdout=subprocess.DEVNULL)
+        editing = with_gear(artwork, read_png(gear_png))
         for light, color in colors.items():
             write_png(assets / asset_name(size, light),
                       [[(*color, pixel[3]) for pixel in row] for row in artwork])
+            write_png(assets / asset_name(size, light, True),
+                      [[(*color, pixel[3]) for pixel in row] for row in editing])
 
 
 if __name__ == "__main__":
