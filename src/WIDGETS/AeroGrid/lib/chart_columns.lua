@@ -299,7 +299,7 @@ function columns:absorb(source, factor, through, allowance)
             end
             used = used + 100
         else
-            used = used + 8
+            used = used + 12
         end
         cursor = cursor + 1
     end

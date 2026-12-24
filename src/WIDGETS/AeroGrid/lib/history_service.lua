@@ -136,6 +136,7 @@ local function sessionFor(service)
             flights = {},
             arms = {},
             armValues = {},
+            armTimes = {},
             resumes = {},
         }
         service.sessions[#service.sessions + 1] = session
@@ -165,7 +166,7 @@ function history:resetSession(now, index)
         session.lastTime, session.attachedAt, session.armed = now, now, nil
         session.spans, session.spanLast, session.span = {}, 0, nil
         session.flights, session.openFlight = {}, nil
-        session.arms, session.armValues, session.resumes = {}, {}, {}
+        session.arms, session.armValues, session.armTimes, session.resumes = {}, {}, {}, {}
         local flight = self.runtime.byId.flight
         session.epoch = flight and flight:state().epoch
         state.available, state.recording, state.elapsed, state.segment = false, false, 0, 0
@@ -252,8 +253,8 @@ local function advance(session, now, flight, frozen, maxAge)
         if session.armed ~= nil and session.armed ~= value and state.segment > 0 then
             state.armLast = state.armLast + 1
             state.armFirst = math.max(1, state.armLast - history.CAPACITY + 1)
-            session.arms[(state.armLast - 1) % history.CAPACITY + 1] = state.elapsed
-            session.armValues[(state.armLast - 1) % history.CAPACITY + 1] = value
+            local slot = (state.armLast - 1) % history.CAPACITY + 1
+            session.arms[slot], session.armValues[slot], session.armTimes[slot] = state.elapsed, value, updatedAt
             state.armRevision = state.armRevision + 1
         end
         session.armed = value
@@ -323,6 +324,7 @@ local function addFlight(session, id, at, known, stamp)
 end
 
 --- Scalar reads keep the bounded flight ring separate from telemetry series.
+--- The trailing header is the broker's frozen metadata, only for a known end.
 function history:flight(view, index)
     local session = self.sessionViews and self.sessionViews[view]
     if not session or index < session.state.flightFirst or index > session.state.flightLast then
@@ -333,16 +335,17 @@ function history:flight(view, index)
     if interval.empty then
         return nil
     end
-    return interval.start, interval.finish, interval.startKnown, interval.endKnown, interval.startedAt
+    return interval.start, interval.finish, interval.startKnown, interval.endKnown, interval.startedAt, interval.header
 end
 
+--- Recording tick, armed value and service-clock observation tick.
 function history:armBoundary(view, index)
     local session = self.sessionViews[view]
     if not session or index < session.state.armFirst or index > session.state.armLast then
         return nil
     end
     local slot = (index - 1) % history.CAPACITY + 1
-    return session.arms[slot], session.armValues[slot]
+    return session.arms[slot], session.armValues[slot], session.armTimes[slot]
 end
 
 function history:recordingBreak(view, index)
@@ -386,6 +389,7 @@ function history:boundaries()
                 local interval = session.openFlight
                 if interval and interval.id == event.flightId then
                     interval.finish, interval.endKnown = at or interval.observed or session.state.elapsed, at ~= nil
+                    interval.header = event.header
                     local earliest = session.spans[(math.max(1, session.spanLast - 127) - 1) % 128 + 1]
                     interval.empty = not at and earliest and event.at < earliest.from
                     session.openFlight = nil
