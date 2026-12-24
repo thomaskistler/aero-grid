@@ -26,6 +26,40 @@ function renderer:destroy()
     self.root:clear()
 end
 
+-- Pause connectors are one faint solid line in the series color.
+renderer.CONNECTOR_OPACITY = 128
+
+--- End points of a pause connector, `seam` being { column, value, column,
+--- value } from `columns:seamConnectors`, in a plot `area` from `low` to `high`.
+function renderer.connectorPoints(area, low, high, seam)
+    local function y(value)
+        local fraction = math.max(0, math.min(1, (value - low) / (high - low)))
+        return area.y + math.floor((1 - fraction) * area.h + 0.5)
+    end
+    return {
+        { area.x + math.floor(seam[1] + 0.5), y(seam[2]) },
+        { area.x + math.floor(seam[3] + 0.5), y(seam[4]) },
+    }
+end
+
+--- Points of the triangle on the bottom axis at plot column `column` (from 1):
+--- upward for arming, downward for disarming. Past `footerLeft` it stays
+--- above `footerTop`.
+function renderer.triangle(area, column, armed, footerLeft, footerTop)
+    local half = math.min(3, area.w // 2)
+    local x = math.max(area.x + half, math.min(area.x + area.w - half, area.x + column - 1))
+    local bottom = area.y + area.h
+    local height = math.min(5, area.h)
+    if footerLeft and x + half > footerLeft then
+        bottom = math.max(area.y + height, math.min(bottom, footerTop - 1))
+    end
+    local base, tip = bottom, bottom - height
+    if not armed then
+        base, tip = tip, base
+    end
+    return { { x - half, base }, { x + half, base }, { x, tip } }
+end
+
 --- Data columns span their incoming value too, so adjacent columns join without
 --- line objects; a hold is one rectangle across skipped columns at the held value.
 --- Per-series drawing constants, read once per batch rather than per column.

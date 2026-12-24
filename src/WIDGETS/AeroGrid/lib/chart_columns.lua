@@ -34,6 +34,25 @@ function columns.autoStep(elapsed)
     return step
 end
 
+--- Whether the auto window at `step` overflows a `width` pixel plot holding
+--- `elapsed` ticks and `gaps` pause gaps; the Chart panel then moves to the
+--- next step. The product is taken only within the window, as autoFit uses it.
+function columns.autoOverflows(step, width, elapsed, gaps)
+    local window = columns.autoMinutes(step) * 6000
+    return elapsed >= window or elapsed * width // window + gaps * columns.autoGap(step) >= width
+end
+
+--- The smallest auto step whose plot holds `elapsed` ticks and `gaps` pause
+--- gaps. A live Chart panel may sit higher: its step also depends on its
+--- history, such as the headroom autoStep leaves when it restarts.
+function columns.autoFit(width, elapsed, gaps)
+    local step = 1
+    while step < columns.AUTO_STEPS and columns.autoOverflows(step, width, elapsed, gaps) do
+        step = step + 1
+    end
+    return step
+end
+
 --- `offset` (whole pixels) and `start` (ticks) place a slid window; pauses before
 --- `start` take no space.
 ---@param options? { breakWidth?: integer, pixels?: integer, passive?: boolean, offset?: integer, start?: integer }
@@ -119,6 +138,33 @@ function columns:bucketOf(at, gaps)
     return ((math.tointeger(at) or at) * self.pixels) // self.window
         - self.offset
         + (gaps - self.gapBase) * self.breakWidth
+end
+
+--- Marker key of a boundary `pixel` columns into a `width` pixel plot: its
+--- column from 1, negative for a disarm (`armed == false`). Outside the plot
+--- it is nil; with `clamp`, a boundary inside the plot that rounds one column
+--- past its right edge keeps the last column. Without `width` it is never
+--- filtered. A disarm is placed with `pixel(at, true)`, before a pause gap.
+function columns.markerKey(pixel, width, armed, clamp)
+    local column = math.floor(pixel + 0.5) + 1
+    if clamp and pixel < width and column == width + 1 then
+        column = width
+    end
+    if width and (column < 1 or column > width) then
+        return nil
+    end
+    return armed == false and -column or column
+end
+
+--- Add a boundary's marker key to `pass` ({ marked, markerColumns }), at most
+--- once per kind and column. Returns the key when it is new.
+function columns.mark(pass, pixel, width, armed, clamp)
+    local key = columns.markerKey(pixel, width, armed, clamp)
+    if key and not pass.marked[key] then
+        pass.marked[key] = true
+        pass.markerColumns[#pass.markerColumns + 1] = key
+        return key
+    end
 end
 
 function columns:seamConnectors()

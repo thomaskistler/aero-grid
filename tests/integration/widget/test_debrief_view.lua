@@ -80,10 +80,11 @@ end
 -- A fake debrief at the 12-tile maximum: two compact tiles, the rest wide,
 -- each with two series, one with thresholds.
 local chartColumns = context.chartColumns
+-- Each series resumes after a pause at 500.
 local function store(width, curve)
     local columns = chartColumns.new(width, 1000, nil, { passive = true })
     for at = 0, 1000, 5 do
-        columns:sample(at, curve(at), false, false, 0)
+        columns:sample(at, curve(at), at == 500, at == 500, 0)
     end
     return columns
 end
@@ -93,13 +94,15 @@ local function plotWidth(colSpan, rowSpan)
     return context.themeBuilder.frame(context.theme, rect, fonts).content
 end
 local function makeResult(title)
-    local tiles = {}
+    -- Marker keys per plot width: columns from 1, negative for a disarm.
+    local tiles, marks = {}, {}
     local sizes = { { 4, 2 }, { 2, 2 }, { 2, 2 }, { 4, 2 }, { 4, 1 } }
     for _ = 6, 12 do
         sizes[#sizes + 1] = { 4, 2 }
     end
     for index, size in ipairs(sizes) do
         local width = plotWidth(size[1], size[2])
+        marks[width] = { -(width // 5), width // 5, -(width * 3 // 5) }
         local levels = {}
         for slot = width // 2, width // 2 + 5 do
             levels[slot] = 1
@@ -143,6 +146,7 @@ local function makeResult(title)
     return {
         duration = 72300,
         tiles = tiles,
+        marks = marks,
         flight = 42,
         model = "Edge 540",
         started = {
@@ -233,6 +237,23 @@ assert(state.ui.content.properties.scrollDir == 0, "Lua alone scrolls the debrie
 for _, item in ipairs(state.items) do
     assert(item.built and item.complete, "every tile is built before the view opens")
     assert(item.box.properties.scrollDir == 0, "tile containers must not consume drag gestures")
+    -- As on the Chart panel: a connector across each series' pause, and
+    -- triangles on the bottom axis, down for disarming and up for arming.
+    local lines, down, up = 0, 0, 0
+    local bottom = item.area.y + item.area.h
+    for _, child in ipairs(item.box.children) do
+        local pts = child.properties.pts
+        if child.kind == "line" then
+            lines = lines + 1
+            assert(child.properties.opacity == context.chartColumnsRenderer.CONNECTOR_OPACITY)
+        elseif child.kind == "triangle" then
+            assert(math.max(pts[1][2], pts[3][2]) == bottom, "markers sit on the bottom axis")
+            down = down + (pts[3][2] > pts[1][2] and 1 or 0)
+            up = up + (pts[3][2] < pts[1][2] and 1 or 0)
+        end
+    end
+    assert(lines == 2, "a connector per pause, got " .. lines)
+    assert(down == 2 and up == 1, "a marker per arming and disarming")
 end
 
 -- Every tile size keeps a third of its height for the plot, with each label
@@ -662,6 +683,63 @@ assert(
     smallState.items[1].y == view.TOP + smallState.headerHeight + view.GUTTER,
     "the taller header cannot overlap the first tile"
 )
+
+-- Dense markers over a large pause snapshot: drawing connectors and markers
+-- stays within each grant, since marker keys are drawn as stored.
+do
+    local stamps = {}
+    for index = 1, 6000 do
+        stamps[index] = index // 6
+    end
+    local recording = {
+        history = {
+            recordingBreak = function(_, _, index)
+                return stamps[index]
+            end,
+        },
+        session = { resumeFirst = 1, resumeLast = #stamps, resumeRevision = 0 },
+    }
+    local marked = makeResult("Marks")
+    marked.marks = {}
+    for _, tile in ipairs(marked.tiles) do
+        local width = tile.series[1].columns.width
+        local keys = {}
+        for column = 2, width - 1, 4 do
+            keys[#keys + 1] = column % 8 == 2 and column or -column
+        end
+        marked.marks[width] = keys
+        for _, entry in ipairs(tile.series) do
+            entry.columns.recording = recording
+        end
+    end
+    local module = context.debriefModule
+    local advance, drawn, over = module.advance, 0, 0
+    module.advance = function(host, allowance)
+        local item
+        for _, candidate in ipairs(host.debrief and host.debrief.items or {}) do
+            if not candidate.built then
+                item = candidate
+                break
+            end
+        end
+        local count = 0
+        debug.sethook(function()
+            count = count + 1
+        end, "", 1)
+        advance(host, allowance)
+        debug.sethook()
+        if item and item.renderer and (item.decor or item.built) then
+            drawn = drawn + 1
+            over = math.max(over, count - allowance)
+        end
+    end
+    current = marked
+    fixture.pump(context, 5)
+    build()
+    module.advance = advance
+    assert(drawn > 12, "markers took more than one step per tile")
+    assert(over <= 0, "drawing markers exceeded its grant by " .. over .. " instructions")
+end
 
 assert(worst < 17500, "debrief callback exceeded budget: " .. worst)
 runtime.byId.debrief = realDebrief
