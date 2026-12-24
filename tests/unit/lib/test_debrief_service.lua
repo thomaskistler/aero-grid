@@ -158,15 +158,9 @@ local function fly(from, to, curves, lead, grace)
     end
 end
 
---- A debrief's marker keys in the columns of `store`, placed as the view
---- places them; `width` defaults to the store's.
-local function markerKeys(result, store, width)
-    local pass = { marked = {}, markerColumns = {} }
-    for _, mark in ipairs(result.marks) do
-        local armed = mark > 0
-        runtime.chartColumns.mark(pass, store:pixel(math.abs(mark) - 1, not armed), width or store.width, armed, true)
-    end
-    return pass.markerColumns
+--- A debrief's marker keys for the plot width of `store`.
+local function markerKeys(result, store)
+    return result.marks[store.width]
 end
 
 local function near(actual, expected, message)
@@ -543,7 +537,13 @@ local function fake(knots, from, to, series, width, pauses, arms)
     end
     local recorder = debriefModule.new(env, support, runtime)
     runtime.byId.history = source
-    recorder:configure({ tiles = { tile(series) } }, { width or 40 })
+    -- A list of widths makes one tile per width.
+    local widths = type(width) == "table" and width or { width or 40 }
+    local tiles = {}
+    for index = 1, #widths do
+        tiles[index] = tile(series)
+    end
+    recorder:configure({ tiles = tiles }, widths)
     recorder.handled = 0
     drain(recorder, 0)
     runtime.byId.history = history
@@ -616,6 +616,16 @@ do
     equal(keys[2], -(math.floor(store:pixel(510, true) + 0.5) + 1), "a disarm after the pause")
     assert(keys[1] - keys[2] > store.breakWidth, "the pause gap separates them")
     equal(keys[3], 80, "the arming at the flight's end stays on the plot")
+end
+
+-- Markers are de-duplicated per plot width: two armings sharing a column of
+-- a wide tile still get one each on a narrow tile.
+do
+    local knots = { { 0, 1 }, { 60000, 2 } }
+    local arms = { { 120, true }, { 140, true } }
+    local _, result = fake(knots, 0, 60000, { { source = "X", statistic = "max" } }, { 450, 220 }, {}, arms)
+    equal(table.concat(result.marks[450], " "), "2", "one column on the wide tile")
+    equal(table.concat(result.marks[220], " "), "1 2", "two columns on the narrow tile")
 end
 
 -- A flight with a single sample.
@@ -759,7 +769,7 @@ do
         return t >= 1800 and t < 2300
     end, wave)
     equal(result.duration, 1510, "the pause takes no flight time")
-    equal(#result.marks, 0, "the flight's own arming and final disarm are not marked")
+    equal(#result.marks[60], 0, "the flight's own arming and final disarm are not marked")
     equal(store.breakWidth, 24, "a short flight has the Chart panel's widest gap")
     same(store, map, true)
     local paused = 0
@@ -885,13 +895,13 @@ do
     end, function(t)
         return t >= 2500 and t < 3300
     end)
-    equal(#result.marks, 0, "a cycle in a pause at the flight's end")
+    equal(#result.marks[80], 0, "a cycle in a pause at the flight's end")
     result = cycles(570000, 2000, function(t)
         return t >= 600 and t < 700 or t >= 1000 and t < 2000 and not (t >= 1100 and t < 1200)
     end, function(t)
         return t >= 950 and t < 1300
     end)
-    equal(#result.marks, 0, "a cycle in a pause at the flight's start")
+    equal(#result.marks[80], 0, "a cycle in a pause at the flight's start")
 end
 
 -- Disarm and arm cycles inside one flight, kept open as Require receiver

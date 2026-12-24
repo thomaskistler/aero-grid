@@ -190,7 +190,6 @@ local function begin(self, index, start, finish, now, startedAt)
         -- Pauses and arm boundaries are collected before the series.
         phase = "pauses",
         stamps = {},
-        marks = {},
         geometry = {},
         tile = 1,
         position = 0,
@@ -216,10 +215,10 @@ local function plot(self, job, width)
 end
 
 --- One unit of preparation: finding the flight's first pause or arm
---- boundary, reading one, or building the widest plot. Pauses inside the flight become flight times.
---- Arming and disarming strictly inside it are kept as flight times, signed
---- by kind, at most one per kind and column of the widest plot; each tile
---- places them with `columns.mark`, as the Chart panel places its markers.
+--- boundary, reading a pause, building the plot of one tile width, or placing
+--- one arm boundary in one width. Pauses inside the flight become flight
+--- times. Arming and disarming strictly inside it become marker keys per plot
+--- width with `columns.mark`, as on the Chart panel; tiles draw them as is.
 local function prepare(self, job)
     local history, session, columns = self.history, job.session, self.runtime.chartColumns
     local phase = job.phase
@@ -229,14 +228,10 @@ local function prepare(self, job)
         job.cursor, job.phase = probe:gapCount(job.start) + 1, "pause"
         return
     elseif phase == "arms" then
-        if not job.store then
-            job.pass, job.store = { marked = {}, markerColumns = {} }, plot(self, job, job.widest)
-            return
-        end
         -- The first boundary after the flight start.
         local low, high = job.low, job.high
         if low >= high then
-            job.cursor, job.phase = low, "arm"
+            job.cursor, job.phase, job.which = low, "arm", 1
             return
         end
         local middle = (low + high) // 2
@@ -249,8 +244,8 @@ local function prepare(self, job)
         return
     end
     local index = job.cursor
-    job.cursor = index + 1
     if phase == "pause" then
+        job.cursor = index + 1
         local at = index <= (session.resumeLast or 0) and history:recordingBreak(session, index)
         if at and at <= job.finish then
             job.stamps[#job.stamps + 1] = (at - job.start) // job.scale
@@ -261,6 +256,19 @@ local function prepare(self, job)
             session = { resumeFirst = 1, resumeLast = #job.stamps, resumeRevision = 0 },
         }
         job.phase, job.low, job.high = "arms", session.armFirst or 1, (session.armLast or 0) + 1
+        local projections, seen = {}, {}
+        for _, width in ipairs(self.widths) do
+            if not seen[width] then
+                seen[width] = true
+                projections[#projections + 1] = { width = width, pass = { marked = {}, markerColumns = {} } }
+            end
+        end
+        job.projections = projections
+        return
+    end
+    local projection = job.projections[job.which]
+    if not projection.store then
+        projection.store = plot(self, job, projection.width)
         return
     end
     local at, armed = nil, nil
@@ -270,13 +278,19 @@ local function prepare(self, job)
     -- Recording time alone decides: a cycle while recording is paused at the
     -- flight's start or end shares its time and is not marked.
     if at and at < job.finish then
-        local time = (at - job.start) // job.scale
-        if columns.mark(job.pass, job.store:pixel(time, armed == false), job.widest, armed, true) then
-            job.marks[#job.marks + 1] = armed and time + 1 or -time - 1
+        local pixel = projection.store:pixel((at - job.start) // job.scale, armed == false)
+        columns.mark(projection.pass, pixel, projection.width, armed, true)
+        job.which = job.which + 1
+        if job.which > #job.projections then
+            job.cursor, job.which = index + 1, 1
         end
         return
     end
-    job.phase, job.pass, job.store = nil, nil, nil
+    local marks = {}
+    for _, done in ipairs(job.projections) do
+        marks[done.width] = done.pass.markerColumns
+    end
+    job.phase, job.projections, job.marks = nil, nil, marks
 end
 
 --- Start the next series, or return nil when every series is done.

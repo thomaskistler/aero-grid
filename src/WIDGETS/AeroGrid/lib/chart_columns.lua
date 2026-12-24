@@ -36,16 +36,17 @@ end
 
 --- Whether the auto window at `step` overflows a `width` pixel plot holding
 --- `elapsed` ticks and `gaps` pause gaps; the Chart panel then moves to the
---- next step. Time past the window never fits, which keeps the product in int32.
+--- next step. The product is taken only within the window, as autoFit uses it.
 function columns.autoOverflows(step, width, elapsed, gaps)
     local window = columns.autoMinutes(step) * 6000
     return elapsed >= window or elapsed * width // window + gaps * columns.autoGap(step) >= width
 end
 
---- The auto step the Chart panel settles on: from the step that fits
---- `elapsed`, the next one while the plot overflows.
+--- The smallest auto step whose plot holds `elapsed` ticks and `gaps` pause
+--- gaps. A live Chart panel may sit higher: its step also depends on its
+--- history, such as the headroom autoStep leaves when it restarts.
 function columns.autoFit(width, elapsed, gaps)
-    local step = columns.autoStep(elapsed)
+    local step = 1
     while step < columns.AUTO_STEPS and columns.autoOverflows(step, width, elapsed, gaps) do
         step = step + 1
     end

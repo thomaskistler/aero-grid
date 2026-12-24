@@ -33,7 +33,9 @@ The charts cover the flight from its start to its end and show it as the
 [Chart panel](../panels/chart.md) does. A pause in recording leaves a small gap
 with a faint line joining the values on either side. Triangles on the bottom
 axis mark each disarm (pointing down) and re-arm (pointing up) during the
-flight. Missing telemetry breaks the line.
+flight. Missing telemetry breaks the line. A disarm and re-arm while recording
+is paused at the very start or end of a flight have no triangles, and with very
+many pauses the chart can run past its right edge, as on the Chart panel.
 
 ![Flight debrief showing flight 42 with RX battery, Link, Altitude and Current tiles](../assets/editor/debrief-view.png)
 

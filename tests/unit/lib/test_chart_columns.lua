@@ -218,6 +218,8 @@ assert(Columns.autoStep(0) == 1 and Columns.autoStep(6000) == 2 and Columns.auto
 -- without an int32 product.
 assert(not Columns.autoOverflows(1, 80, 3000, 1) and Columns.autoOverflows(1, 80, 3000, 2))
 assert(Columns.autoOverflows(1, 480, 0x3fffffff, 0) and Columns.autoFit(80, 3000, 2) == 2)
+-- No restart headroom: just under a minute still fits the one-minute window.
+assert(Columns.autoFit(366, 5950, 0) == 1 and Columns.autoStep(5950) == 2)
 for _, step in ipairs({ 2, 3, 4, 5, 6, 7, 8, 10 }) do
     local width, minutes, level = 97, Columns.autoMinutes(step), Columns.autoLevel(step)
     local fine, direct = Columns.fine(width, 0), Columns.new(width, minutes * 6000)
