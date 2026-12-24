@@ -228,10 +228,6 @@ local function plot(self, job, width)
     return columns.new(width, geometry[1], job.recording, { passive = true, breakWidth = geometry[2] })
 end
 
---- One unit of preparation: a search step, a pause read, a plot for a tile
---- width, or one arm boundary placed in one plot width. Arming and disarming
---- strictly inside the flight become marker keys per plot width, at most one
---- per kind and column, as on the Chart panel.
 --- Whether the arm boundary `index` lies inside the flight, or "done" past
 --- it. While recording pauses, boundaries share a recording time, so service
 --- clock times decide: the flight's own arming and final disarm are the first
