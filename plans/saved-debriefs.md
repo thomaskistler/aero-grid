@@ -97,16 +97,18 @@ Implement the storage layout and debrief file format in
 positions in floating point and clamp after rounding, so 32-bit radios can't
 overflow.
 
-Expose a chunked encoder, a decoder that accepts arbitrary read boundaries,
-a helper that reads a file's `HEAD`, and helpers that build and parse file
-names. The encoder writes one resolution per series. The decoder:
+Expose an encoder for live debrief results, a decoder, a helper that reads
+a file's `HEAD`, and helpers that build and parse file names. Both encoder
+and decoder are resumable: each call does a bounded amount of work, including
+checksums and run expansion, so saving and opening fit the callback budget.
+The encoder writes one resolution per series. The decoder:
 
-- uses each series' first resolution and skips further `COLS`, `LEVL`,
-  `SEAM` and `MARK` sections, and unknown sections, reading them in bounded
-  chunks;
+- checks the file size and checksum before building any chart;
+- uses each series' first resolution, checks further `COLS`, `LEVL`, `SEAM`
+  and `MARK` sections like the first and discards them, and skips unknown
+  sections by length;
 - checks the remaining bytes before every read and every allocation, and
-  applies the spec's limits (file size, column count, tile and series
-  counts, finite values) before building tables;
+  applies the spec's limits and consistency rules before building tables;
 - requires the spec's section order and that the file ends with `END `.
 
 Save the values the view actually shows: the effective unit (`config.unit`,

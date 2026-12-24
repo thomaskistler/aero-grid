@@ -211,9 +211,10 @@ appear in this order:
    `MARK`.
 3. `END `, always last. The file ends with it.
 
-The first resolution is the chart as shown. Any further resolutions are the
-same chart in more detail, each with a larger column count, for zooming.
-Readers that don't zoom use the first resolution and skip the rest.
+The first resolution is the chart as shown, and all series in a tile have
+the same column count there. Any further resolutions are the same chart in
+more detail, each with a larger column count, for zooming. Readers that
+don't zoom check the further resolutions like the first, then discard them.
 
 Readers skip sections with tags they don't know, so later versions can add
 sections without changing the version number. A file with a higher version
@@ -226,8 +227,8 @@ than the reader knows is shown as **Saved by a newer AeroGrid**.
 | flight number | `I4` | `-1` if unknown |
 | model name | `S` | |
 | start year | `U2` | `0` if the clock isn't set |
-| start month, day, hour, minute, second | `U1` each | |
-| flight time | `U4` | ticks |
+| start month, day, hour, minute, second | `U1` each | all `0` if the clock isn't set |
+| flight time | `U4` | ticks, at most 2147483647 |
 | tile count | `U1` | 0 to 12 |
 | worst level | `U1` | worst level of any series |
 
@@ -281,7 +282,7 @@ The series' chart at one resolution. It starts with:
 
 | Field | Type | Value |
 | --- | --- | --- |
-| column count | `U2` | columns in the chart, 1 to 4096 |
+| column count | `U2` | 1 to 800 (the widest screen) in the first resolution; up to 4096 in further ones |
 
 Then records covering columns from `0` onward, in order. The chart ends after
 the last record; columns after it are blank, and a chart with no records is
@@ -406,7 +407,13 @@ A debrief file is shown as **Damaged** if:
 - a field is out of its range, for example an unknown statistic or column
   kind, a count of 0, a column past the column count, a threshold line
   without its threshold, or a value that isn't a finite number;
+- the data contradicts itself, for example series of one tile with
+  different column counts, a connector that doesn't cross a pause, a
+  threshold line for a threshold outside the axis, or a date with fields
+  set while the year is `0`;
 - it has more tiles or series than allowed.
+
+AeroGrid checks the file size and checksum before building any chart.
 
 ## Not included
 
