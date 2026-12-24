@@ -396,10 +396,12 @@ local function sample(job, series, at, value, connected, resumed)
         store:breakAt(at)
     end
     -- A level holds with its value, so a held value shades every column up to
-    -- the next entry, not only the column where it began.
+    -- the next entry, not only the column where it began. Shading stays within
+    -- the plot, which pause gaps can overflow; the worst level covers the flight.
+    local width = store.width
     local from = connected and last and series.lastLevel or 0
     if from > 0 then
-        for slot = store:bucketOf(last, lastGaps) + 2, store:bucketOf(at, gaps) do
+        for slot = store:bucketOf(last, lastGaps) + 2, math.min(width, store:bucketOf(at, gaps)) do
             levels[slot] = math.max(levels[slot] or 0, from)
         end
     end
@@ -407,7 +409,9 @@ local function sample(job, series, at, value, connected, resumed)
     series.lastAt, series.lastValue, series.lastLevel, series.lastGaps = at, value, level, gaps
     if level > 0 then
         local slot = store:bucketOf(at, gaps) + 1
-        levels[slot] = math.max(levels[slot] or 0, level)
+        if slot <= width then
+            levels[slot] = math.max(levels[slot] or 0, level)
+        end
         series.worst = math.max(series.worst, level)
     end
 end

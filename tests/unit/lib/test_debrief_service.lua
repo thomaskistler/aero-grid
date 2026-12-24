@@ -628,6 +628,30 @@ do
     equal(table.concat(result.marks[220], " "), "1 2", "two columns on the narrow tile")
 end
 
+-- Threshold shading stays within a plot that thousands of pauses overflow,
+-- while the series' worst level still counts a critical value past its edge.
+do
+    thresholds.X = { sensor = "X", warning = 15, critical = 18, falling = false }
+    local knots, pauses = {}, {}
+    for at = 0, 12000, 10 do
+        knots[#knots + 1] = { at, at == 11000 and 20 or 16 }
+    end
+    for at = 2, 12000, 2 do
+        pauses[#pauses + 1] = at
+    end
+    local series = fake(knots, 0, 12000, { { source = "X", statistic = "max" } }, 80, pauses)[1]
+    thresholds.X = nil
+    equal(#pauses, 6000)
+    assert(series.columns.overflowed, "the pauses overflow the plot")
+    local count = 0
+    for slot in pairs(series.levels) do
+        assert(slot >= 1 and slot <= 80, "shading past the plot at column " .. slot)
+        count = count + 1
+    end
+    assert(count > 0, "the visible columns are shaded")
+    equal(series.level, "critical", "the worst level covers the whole flight")
+end
+
 -- A flight with a single sample.
 local single = fake({ { 50, 7 } }, 0, 100, all)
 equal(single[1].value, 7, "min of one sample")
