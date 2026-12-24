@@ -282,7 +282,7 @@ The series' chart at one resolution. It starts with:
 
 | Field | Type | Value |
 | --- | --- | --- |
-| column count | `U2` | 1 to 800 (the widest screen) in the first resolution; up to 4096 in further ones |
+| column count | `U2` | 1 to 480 (the screen width) in the first resolution; up to 4096 in further ones |
 
 Then records covering columns from `0` onward, in order. The chart ends after
 the last record; columns after it are blank, and a chart with no records is
