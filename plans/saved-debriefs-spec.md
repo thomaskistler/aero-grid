@@ -282,7 +282,7 @@ The series' chart at one resolution. It starts with:
 
 | Field | Type | Value |
 | --- | --- | --- |
-| column count | `U2` | 1 to 480 (the screen width) in the first resolution; up to 4096 in further ones |
+| column count | `U2` | 1 to 800 (the widest screen) in the first resolution; up to 4096 in further ones |
 
 Then records covering columns from `0` onward, in order. The chart ends after
 the last record; columns after it are blank, and a chart with no records is
@@ -380,9 +380,10 @@ B = (B + A) mod 65521.
 
 A file's size depends on the charts' column counts, not on how long the
 flight was. A data column takes 3 to 7 bytes, and runs of other columns take
-3 or 5 bytes. With one resolution, a debrief with 8 wide series is about
-26 KB; the largest layout (12 tiles of 3 wide series) is about 116 KB. A file
-is at most 1 MB.
+3 or 5 bytes. With one resolution on a 480-pixel-wide screen, a debrief with
+8 wide series is about 26 KB and the largest layout (12 tiles of 3 wide
+series) is about 116 KB; on an 800-pixel-wide screen the largest layout is
+about 198 KB. A file is at most 1 MB.
 
 ### Reading the Debrief history
 
