@@ -50,11 +50,14 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
 
 12. Debrief charts show pauses and arming the same way the Chart panel does:
     a pause leaves a small gap with a faint line joining the values on either
-    side, and triangles on the bottom axis mark arming and disarming.
+    side, and triangles on the bottom axis mark each disarm and re-arm
+    during the flight. With very many pauses a chart can run past its right
+    edge, as on the Chart panel.
 13. The charts cover the flight only, from its start to its end. A flight
     can include several disarm and arm cycles, for example when **Require
     receiver** keeps it open until the receiver disconnects; all of them
-    appear in the one debrief.
+    appear in the one debrief, except a disarm and re-arm while recording is
+    paused at the very start or end of the flight.
 14. Missing telemetry breaks the line, as on the Chart panel.
 
 ### What a saved debrief shows

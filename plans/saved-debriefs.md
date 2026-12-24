@@ -1,7 +1,6 @@
 # Saved debriefs
 
-Implements `saved-debriefs-spec.md`. Debrief charts gain the Chart panel's
-pause gaps, connectors and arm/disarm markers. Each completed debrief is saved
+Implements `saved-debriefs-spec.md`. Each completed debrief is saved
 to the SD card under its model's settings ID and its dashboard's layout.
 **AeroGrid → Debrief history** lists saved flights, including after a
 reboot, and the arrows in an open debrief step between them. Saved flights
@@ -17,21 +16,13 @@ keep passing with debrief capture and saving active on dense grids.
 
 ## Debrief charts
 
-`debrief_service.lua` builds charts from history with `columns:sample(at,
-value, broken, false, 0)`, so pauses take no space and have no connectors.
-Capture them the way the Chart panel does:
-
-- Pass the resumed flag and gap count from the history's recording breaks,
-  so the column store places `pause` gaps and seam connectors
-  (`chart_columns.lua` `put`).
-- Collect arm and disarm boundaries inside the flight from
-  `history.armBoundary`, as `panels/chart.lua` (`updateSessionMarkers`)
-  does, and convert them to columns.
-- Draw connectors and triangles in `debrief_view.lua`, sharing the Chart
-  panel's drawing code rather than copying it.
-
-The flight spans from its start to its end, including any disarm and arm
-cycles while it stays open.
+Done in [#275](https://github.com/thomaskistler/aero-grid/pull/275).
+`debrief_service.lua` places pause gaps and seam connectors in each series'
+columns, sized with `columns.autoFit`. It keeps threshold levels only for
+columns on the plot, and stores arm and disarm marker keys per plot width
+in the result's `marks` (`columns.mark`: positive arming, negative
+disarming). `debrief_view.lua` draws them with the Chart panel's renderer.
+The saved file stores exactly these columns, seams, levels and markers.
 
 ## Model and dashboard ownership
 
@@ -191,20 +182,12 @@ next navigation skips unavailable flights.
 ## Implementation phases
 
 Each phase leaves AeroGrid working and ends with its tests, `make format`,
-`make lint`, and `make test`. Phases 1 to 3 are useful on their own and can
-ship before saving exists.
+`make lint`, and `make test`.
 
 ### Debrief charts
 
-1. **Pauses and connectors.** Pass the resumed flag and gap count to the
-   column store and draw connectors in the live debrief. Test that debrief
-   columns match the Chart panel's for the same history. Check a flight
-   with a pause in the simulator. Run the callback budget tests on dense
-   grids.
-2. **Arm and disarm markers.** Collect boundaries inside the flight and draw
-   the triangles. Test disarm and arm cycles inside one flight and missing
-   telemetry. Check in the simulator. Run the callback budget tests on dense
-   grids.
+1. **Pauses and connectors.** Done in #275.
+2. **Arm and disarm markers.** Done in #275.
 3. **Flight identity at flight end.** Snapshot the flight number, start time
    and identity when the flight ends. Test a delayed capture.
 
@@ -252,7 +235,7 @@ ship before saving exists.
 
 ### Finish
 
-11. **Documentation.** Update **Customize debrief** with Debrief history, the
-    arrows, and how pauses and markers appear. Update the menu alt text, menu
+11. **Documentation.** Update **Customize debrief** with Debrief history and
+    the arrows. Update the menu alt text, menu
     and debrief screenshots, add a Debrief history screenshot, and document
     the archive path in the developer guide.
