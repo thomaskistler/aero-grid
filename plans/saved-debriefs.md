@@ -56,10 +56,9 @@ Identify a flight by the broker's flight boundary sequence and epoch.
 
 ## Saving and memory
 
-1. When a flight ends, snapshot its identity, flight number and start time
-   before capture begins, so a delayed capture still records the right
-   flight. Capture reads the display count at `begin` today
-   (`debrief_service.lua` `header`).
+1. Done in #277. The flight broker freezes the flight number, model name,
+   clock and start and completion ticks at the confirmed end. The debrief
+   result carries them with `identity` (the end event's sequence and epoch).
 2. `debrief_service.lua` hands the completed capture to the coordinator. The
    coordinator saves it in bounded steps, like the capture. The next capture
    waits for a pending save.
@@ -188,8 +187,7 @@ Each phase leaves AeroGrid working and ends with its tests, `make format`,
 
 1. **Pauses and connectors.** Done in #275.
 2. **Arm and disarm markers.** Done in #275.
-3. **Flight identity at flight end.** Snapshot the flight number, start time
-   and identity when the flight ends. Test a delayed capture.
+3. **Flight identity at flight end.** Done in #277.
 
 ### File format
 
