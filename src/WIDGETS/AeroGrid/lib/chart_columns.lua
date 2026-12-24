@@ -137,6 +137,17 @@ function columns.markerKey(pixel, width, armed, clamp)
     return armed == false and -column or column
 end
 
+--- Add a boundary's marker key to `pass` ({ marked, markerColumns }), at most
+--- once per kind and column. Returns the key when it is new.
+function columns.mark(pass, pixel, width, armed, clamp)
+    local key = columns.markerKey(pixel, width, armed, clamp)
+    if key and not pass.marked[key] then
+        pass.marked[key] = true
+        pass.markerColumns[#pass.markerColumns + 1] = key
+        return key
+    end
+end
+
 function columns:seamConnectors()
     return self.seams
 end

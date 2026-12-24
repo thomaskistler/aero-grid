@@ -189,9 +189,8 @@ local function begin(self, index, start, finish, now, startedAt)
         header = header(self, now, startedAt),
         -- Pauses and arm boundaries are collected before the series.
         phase = "pauses",
-        low = session.resumeFirst or 1,
-        high = (session.resumeLast or 0) + 1,
         stamps = {},
+        marks = {},
         geometry = {},
         tile = 1,
         position = 0,
@@ -224,82 +223,68 @@ local function plot(self, job, width)
     return columns.new(width, geometry[1], job.recording, { passive = true, breakWidth = geometry[2] })
 end
 
---- One unit of preparation: a search step, a pause read, a plot for a tile
---- width, or one arm boundary placed in one plot width. Arming and disarming
---- strictly inside the flight become marker keys per plot width, at most one
---- per kind and column, as on the Chart panel.
+--- One unit of preparation: finding the flight's first pause or arm
+--- boundary, reading one, or building the widest plot. Pauses inside the flight become flight times.
+--- Arming and disarming strictly inside it are kept as flight times, signed
+--- by kind, at most one per kind and column of the widest plot; each tile
+--- places them with `columns.mark`, as the Chart panel places its markers.
 local function prepare(self, job)
-    local history, session, phase = self.history, job.session, job.phase
-    local pause = phase == "pauses" or phase == "pause"
-    local searching = phase == "pauses" or phase == "arms"
-    local index = searching and (job.low + job.high) // 2 or job.cursor
-    local projection = phase == "arm" and job.projections[job.which]
-    if projection and not projection.store then
-        projection.store = plot(self, job, projection.width)
+    local history, session, columns = self.history, job.session, self.runtime.chartColumns
+    local phase = job.phase
+    if phase == "pauses" then
+        -- The Chart panel's own search of the recording breaks.
+        local probe = columns.new(1, 1, { history = history, session = session }, { passive = true })
+        job.cursor, job.phase = probe:gapCount(job.start) + 1, "pause"
         return
-    end
-    local at, armed
-    if pause and index <= (session.resumeLast or 0) then
-        at = history:recordingBreak(session, index)
-    elseif not pause and index <= (session.armLast or 0) then
-        at, armed = history:armBoundary(session, index)
-    end
-    if searching then
+    elseif phase == "arms" then
+        if not job.store then
+            job.pass, job.store = { marked = {}, markerColumns = {} }, plot(self, job, job.widest)
+            return
+        end
         -- The first boundary after the flight start.
-        if job.low >= job.high then
-            job.cursor, job.phase, job.which = job.low, pause and "pause" or "arm", 1
-        elseif at == nil or at > job.start then
-            job.high = index
+        local low, high = job.low, job.high
+        if low >= high then
+            job.cursor, job.phase = low, "arm"
+            return
+        end
+        local middle = (low + high) // 2
+        local at = history:armBoundary(session, middle)
+        if at == nil or at > job.start then
+            job.high = middle
         else
-            job.low = index + 1
+            job.low = middle + 1
         end
         return
     end
-    if pause and at and at <= job.finish then
-        job.stamps[#job.stamps + 1] = (at - job.start) // job.scale
-        job.cursor = index + 1
-        return
-    elseif pause then
-        job.phase, job.low, job.high = "arms", session.armFirst or 1, (session.armLast or 0) + 1
+    local index = job.cursor
+    job.cursor = index + 1
+    if phase == "pause" then
+        local at = index <= (session.resumeLast or 0) and history:recordingBreak(session, index)
+        if at and at <= job.finish then
+            job.stamps[#job.stamps + 1] = (at - job.start) // job.scale
+            return
+        end
         job.recording = {
             history = setmetatable({ stamps = job.stamps }, pauses),
             session = { resumeFirst = 1, resumeLast = #job.stamps, resumeRevision = 0 },
         }
-        local projections, seen = {}, {}
-        for _, width in ipairs(self.widths) do
-            if not seen[width] then
-                seen[width] = true
-                projections[#projections + 1] = { width = width, keys = {}, marked = {} }
-            end
-        end
-        job.projections = projections
+        job.phase, job.low, job.high = "arms", session.armFirst or 1, (session.armLast or 0) + 1
         return
+    end
+    local at, armed = nil, nil
+    if index <= (session.armLast or 0) then
+        at, armed = history:armBoundary(session, index)
     end
     -- Recording time alone decides: a cycle while recording is paused at the
     -- flight's start or end shares its time and is not marked.
-    if projection and at and at < job.finish then
-        -- A flight-only plot keeps a boundary that rounds past its last column.
-        local key = self.runtime.chartColumns.markerKey(
-            projection.store:pixel((at - job.start) // job.scale, armed == false),
-            projection.width,
-            armed,
-            true
-        )
-        if key and not projection.marked[key] then
-            projection.marked[key] = true
-            projection.keys[#projection.keys + 1] = key
-        end
-        job.which = job.which + 1
-        if job.which > #job.projections then
-            job.cursor, job.which = index + 1, 1
+    if at and at < job.finish then
+        local time = (at - job.start) // job.scale
+        if columns.mark(job.pass, job.store:pixel(time, armed == false), job.widest, armed, true) then
+            job.marks[#job.marks + 1] = armed and time + 1 or -time - 1
         end
         return
     end
-    local marks = {}
-    for _, done in ipairs(job.projections) do
-        marks[done.width] = done.keys
-    end
-    job.phase, job.projections, job.marks = nil, nil, marks
+    job.phase, job.pass, job.store = nil, nil, nil
 end
 
 --- Start the next series, or return nil when every series is done.

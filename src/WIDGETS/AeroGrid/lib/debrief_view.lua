@@ -686,7 +686,7 @@ local function buildLines(host, item)
         series = series,
         columnConsumers = consumers,
     })
-    item.shade, item.decor = nil, { series = 1, index = 1, mark = 1 }
+    item.shade, item.decor = nil, { series = 1, index = 1, mark = 1, pass = { marked = {}, markerColumns = {} } }
 end
 
 --- Pause connectors, then arming and disarming triangles, as on the Chart
@@ -713,18 +713,23 @@ local function decorate(host, state, item, allowance)
             decor.series, decor.index = decor.series + 1, 1
         end
     end
-    -- Marker keys are columns from 1, negative for a disarm, per plot width.
-    local keys = state.result.marks and state.result.marks[area.w] or {}
-    while decor.mark <= #keys do
+    -- Marks are flight times plus one, negative for a disarm; they are placed
+    -- in this tile's columns as the Chart panel places its markers.
+    local marks, store = state.result.marks or {}, series[1] and series[1].columns
+    while store and decor.mark <= #marks do
         if allowance < view.MARK_COST then
             return
         end
         allowance = allowance - view.MARK_COST
-        local key = keys[decor.mark]
-        lvgl.triangle(box, {
-            pts = renderer.triangle(area, math.abs(key), key > 0),
-            color = host.theme.color.textFaint,
-        })
+        local mark = marks[decor.mark]
+        local armed = mark > 0
+        local key = host.chartColumns.mark(decor.pass, store:pixel(math.abs(mark) - 1, not armed), area.w, armed, true)
+        if key then
+            lvgl.triangle(box, {
+                pts = renderer.triangle(area, math.abs(key), armed),
+                color = host.theme.color.textFaint,
+            })
+        end
         decor.mark = decor.mark + 1
     end
     item.decor, item.built = nil, true

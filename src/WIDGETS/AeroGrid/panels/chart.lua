@@ -644,18 +644,12 @@ local function markBoundary(context, item, pass, at, armed)
         return
     end
     -- Break markers pass no `armed`, so only a disarm falls before a pause.
-    local key = context.columnModule.markerKey(
+    context.columnModule.mark(
+        pass,
         timeX(context, at, armed == false) - context.area.x,
         fixed and context.area.w,
         armed
     )
-    if not key then
-        return
-    end
-    if not pass.marked[key] then
-        pass.marked[key] = true
-        pass.markerColumns[#pass.markerColumns + 1] = key
-    end
 end
 
 local function updateSessionMarkers(context, item, first, last, revision, readBoundary, allowance)

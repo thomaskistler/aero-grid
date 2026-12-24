@@ -94,15 +94,13 @@ local function plotWidth(colSpan, rowSpan)
     return context.themeBuilder.frame(context.theme, rect, fonts).content
 end
 local function makeResult(title)
-    -- Marker keys per plot width: columns from 1, negative for a disarm.
-    local tiles, marks = {}, {}
+    local tiles = {}
     local sizes = { { 4, 2 }, { 2, 2 }, { 2, 2 }, { 4, 2 }, { 4, 1 } }
     for _ = 6, 12 do
         sizes[#sizes + 1] = { 4, 2 }
     end
     for index, size in ipairs(sizes) do
         local width = plotWidth(size[1], size[2])
-        marks[width] = { -(width // 5), width // 5, -(width * 3 // 5) }
         local levels = {}
         for slot = width // 2, width // 2 + 5 do
             levels[slot] = 1
@@ -146,7 +144,8 @@ local function makeResult(title)
     return {
         duration = 72300,
         tiles = tiles,
-        marks = marks,
+        -- Flight times plus one, negative for a disarm.
+        marks = { -201, 201, -601 },
         flight = 42,
         model = "Edge 540",
         started = {

@@ -158,6 +158,17 @@ local function fly(from, to, curves, lead, grace)
     end
 end
 
+--- A debrief's marker keys in the columns of `store`, placed as the view
+--- places them; `width` defaults to the store's.
+local function markerKeys(result, store, width)
+    local pass = { marked = {}, markerColumns = {} }
+    for _, mark in ipairs(result.marks) do
+        local armed = mark > 0
+        runtime.chartColumns.mark(pass, store:pixel(math.abs(mark) - 1, not armed), width or store.width, armed, true)
+    end
+    return pass.markerColumns
+end
+
 local function near(actual, expected, message)
     assert(math.abs(actual - expected) < 1e-3, message .. ": " .. tostring(actual) .. " ~= " .. tostring(expected))
 end
@@ -599,7 +610,7 @@ do
     local arms = { { 501, false }, { 510, false }, { 999, true } }
     local series, result = fake(knots, 0, 1000, { { source = "X", statistic = "max" } }, 80, { 505 }, arms)
     local store = series[1].columns
-    local keys = result.marks[80]
+    local keys = markerKeys(result, store)
     equal(#keys, 3, "every boundary is marked")
     equal(keys[1], -(math.floor(store:pixel(501, true) + 0.5) + 1), "a disarm before the pause")
     equal(keys[2], -(math.floor(store:pixel(510, true) + 0.5) + 1), "a disarm after the pause")
@@ -748,7 +759,7 @@ do
         return t >= 1800 and t < 2300
     end, wave)
     equal(result.duration, 1510, "the pause takes no flight time")
-    equal(#result.marks[60], 0, "the flight's own arming and final disarm are not marked")
+    equal(#result.marks, 0, "the flight's own arming and final disarm are not marked")
     equal(store.breakWidth, 24, "a short flight has the Chart panel's widest gap")
     same(store, map, true)
     local paused = 0
@@ -831,15 +842,16 @@ for index, count in ipairs({ 19, 20, 22 }) do
     equal(store.breakWidth, 4, count .. " pauses have the narrowest gaps")
     same(store, map, true)
     local finish = select(2, history:flight(history:session(), 1))
-    equal(table.concat(result.marks[80], " "), chartMarks(map, finish), count .. " pauses: markers")
+    local keys = markerKeys(result, store)
+    equal(table.concat(keys, " "), chartMarks(map, finish), count .. " pauses: markers")
     if count == 19 then
         equal(store.overflowed, nil, "the flight and its gaps just fit")
-        equal(#result.marks[80], 4, "every boundary is shown")
+        equal(#keys, 4, "every boundary is shown")
         local last = history:armBoundary(history:session(), history:session().armLast - 1)
         assert(map:pixel(last, false) >= 79.5, "the late arming rounds past the last column")
     else
         assert(store.overflowed and map.overflowed, count .. " pauses overflow the plot")
-        assert(#result.marks[80] < 4, "boundaries past the plot are hidden")
+        assert(#keys < 4, "boundaries past the plot are hidden")
     end
 end
 
@@ -873,13 +885,13 @@ do
     end, function(t)
         return t >= 2500 and t < 3300
     end)
-    equal(#result.marks[80], 0, "a cycle in a pause at the flight's end")
+    equal(#result.marks, 0, "a cycle in a pause at the flight's end")
     result = cycles(570000, 2000, function(t)
         return t >= 600 and t < 700 or t >= 1000 and t < 2000 and not (t >= 1100 and t < 1200)
     end, function(t)
         return t >= 950 and t < 1300
     end)
-    equal(#result.marks[80], 0, "a cycle in a pause at the flight's start")
+    equal(#result.marks, 0, "a cycle in a pause at the flight's start")
 end
 
 -- Disarm and arm cycles inside one flight, kept open as Require receiver
@@ -925,7 +937,11 @@ do
     for index, mark in ipairs({ { 500, false }, { 500, true }, { 1300, false }, { 1400, true } }) do
         expected[index] = runtime.chartColumns.markerKey(voltage:pixel(mark[1], not mark[2]), 80, mark[2], true)
     end
-    equal(table.concat(result.marks[80], " "), table.concat(expected, " "), "every cycle in the flight is marked")
+    equal(
+        table.concat(markerKeys(result, voltage), " "),
+        table.concat(expected, " "),
+        "every cycle in the flight is marked"
+    )
     local before = math.floor(voltage:pixel(500, true) + 0.5)
     local after = math.floor(voltage:pixel(500, false) + 0.5)
     equal(after - before, voltage.breakWidth, "disarming falls before the pause gap, arming after it")
