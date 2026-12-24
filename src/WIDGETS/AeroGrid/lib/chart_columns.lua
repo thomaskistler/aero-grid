@@ -34,6 +34,24 @@ function columns.autoStep(elapsed)
     return step
 end
 
+--- Whether the auto window at `step` overflows a `width` pixel plot holding
+--- `elapsed` ticks and `gaps` pause gaps; the Chart panel then moves to the
+--- next step. Time past the window never fits, which keeps the product in int32.
+function columns.autoOverflows(step, width, elapsed, gaps)
+    local window = columns.autoMinutes(step) * 6000
+    return elapsed >= window or elapsed * width // window + gaps * columns.autoGap(step) >= width
+end
+
+--- The auto step the Chart panel settles on: from the step that fits
+--- `elapsed`, the next one while the plot overflows.
+function columns.autoFit(width, elapsed, gaps)
+    local step = columns.autoStep(elapsed)
+    while step < columns.AUTO_STEPS and columns.autoOverflows(step, width, elapsed, gaps) do
+        step = step + 1
+    end
+    return step
+end
+
 --- `offset` (whole pixels) and `start` (ticks) place a slid window; pauses before
 --- `start` take no space.
 ---@param options? { breakWidth?: integer, pixels?: integer, passive?: boolean, offset?: integer, start?: integer }

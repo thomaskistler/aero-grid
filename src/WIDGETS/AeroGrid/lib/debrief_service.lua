@@ -199,23 +199,15 @@ local function begin(self, index, start, finish, now, startedAt)
 end
 
 --- Columns of a `width` pixel plot of the flight. Pause gaps are as wide as
---- on the Chart panel's automatic window: the first step whose window holds
---- the flight and its gaps. The time scale leaves room for the gaps.
+--- where the Chart panel's automatic window settles for the flight; the
+--- flight and its gaps then fill the plot. Too many pauses overflow it, as on
+--- the Chart panel.
 local function plot(self, job, width)
     local columns = self.runtime.chartColumns
     local geometry = job.geometry[width]
     if not geometry then
-        local count, step = #job.stamps, columns.autoStep(job.finish - job.start)
-        while
-            step < columns.AUTO_STEPS
-            and (job.window - 1) * width // math.max(1, columns.autoMinutes(step) * 6000 // job.scale)
-                    + count * columns.autoGap(step)
-                >= width
-        do
-            step = step + 1
-        end
-        local gap = columns.autoGap(step)
-        -- Too many pauses overflow the plot, as they do on the Chart panel.
+        local count = #job.stamps
+        local gap = columns.autoGap(columns.autoFit(width, job.finish - job.start, count))
         local room = math.max(1, width - count * gap)
         geometry = { (job.window * width + room - 1) // room, gap }
         job.geometry[width] = geometry
