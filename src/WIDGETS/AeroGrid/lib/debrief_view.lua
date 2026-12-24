@@ -3,7 +3,8 @@
 --- The debrief view: tap its bar to open or close, and drag to step through
 --- chart rows. Hiding keeps the built view until the debrief or layout changes.
 -- Instruction costs the build charges: a painted column, a shading
--- rectangle, a scanned shading column, and a tile's lines and renderer.
+-- rectangle, a scanned shading column, a tile's lines and renderer, and a
+-- pause connector or arm marker.
 local view = {
     TOP = 4,
     GUTTER = 4,
@@ -11,6 +12,7 @@ local view = {
     SHADE_COST = 300,
     SCAN_COST = 15,
     LINES_COST = 4000,
+    MARK_COST = 400,
 }
 
 -- The scroll bar floats over the right edge as one segment per scroll stop,
@@ -684,12 +686,59 @@ local function buildLines(host, item)
         series = series,
         columnConsumers = consumers,
     })
-    item.shade, item.built = nil, true
+    item.shade, item.decor = nil, { series = 1, index = 1, mark = 1, marked = {} }
 end
 
---- Build the hidden overlay, then each tile: its base, its shading and its
---- lines, then paint the curves. Shading and curves keep within `allowance`
---- Lua instructions; the overlay and a tile's base are one step each.
+--- Pause connectors, then arming and disarming triangles, as on the Chart
+--- panel, within `allowance`; the tile is built once all are drawn.
+local function decorate(host, state, item, allowance)
+    local renderer, decor, area, box = host.chartColumnsRenderer, item.decor, item.area, item.box
+    local series, looks = item.tile.series, item.renderer.context.series
+    while decor.series <= #series do
+        local seam = series[decor.series].columns:seamConnectors()[decor.index]
+        if seam then
+            if allowance < view.MARK_COST then
+                return
+            end
+            allowance = allowance - view.MARK_COST
+            local look = looks[decor.series]
+            lvgl.line(box, {
+                pts = renderer.connectorPoints(area, look.low, look.high, seam),
+                color = look.color,
+                opacity = renderer.CONNECTOR_OPACITY,
+                thickness = 1,
+            })
+            decor.index = decor.index + 1
+        else
+            decor.series, decor.index = decor.series + 1, 1
+        end
+    end
+    local marks, store = state.result.marks or {}, series[1] and series[1].columns
+    while store and decor.mark <= #marks do
+        if allowance < view.MARK_COST then
+            return
+        end
+        allowance = allowance - view.MARK_COST
+        local mark = marks[decor.mark]
+        -- Disarming falls before a pause gap, arming after it.
+        local column = math.floor(store:pixel(mark.at, not mark.armed) + 0.5) + 1
+        local key = mark.armed and column or -column
+        if column >= 1 and column <= area.w and not decor.marked[key] then
+            decor.marked[key] = true
+            lvgl.triangle(box, {
+                pts = renderer.triangle(area, column, mark.armed),
+                color = host.theme.color.textFaint,
+            })
+        end
+        decor.mark = decor.mark + 1
+    end
+    item.decor, item.built = nil, true
+end
+
+--- Build the hidden overlay, then each tile: its base, its shading, its
+--- lines and its pause and arm markers, then paint the curves. Shading,
+--- markers and curves keep within `allowance` Lua instructions; the overlay
+--- and a tile's base are one step each.
 function view.advance(host, allowance)
     local state = host.debrief
     if not state.ui then
@@ -703,9 +752,14 @@ function view.advance(host, allowance)
                 buildBase(host, state, item)
                 return
             end
+            if item.decor then
+                decorate(host, state, item, allowance)
+                return
+            end
             local left = shade(host, item, allowance)
             if left and left >= view.LINES_COST then
                 buildLines(host, item)
+                decorate(host, state, item, left - view.LINES_COST)
             end
             return
         end
@@ -854,6 +908,7 @@ function view.detach(state)
     state.dragY, state.dragged = nil, nil
     for _, item in ipairs(state.items) do
         item.built, item.complete, item.box, item.renderer, item.shade = nil, nil, nil, nil, nil
+        item.decor = nil
     end
 end
 

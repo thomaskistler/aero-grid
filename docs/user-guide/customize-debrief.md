@@ -29,6 +29,12 @@ where you are in the debrief. Press **RTN** to return to the dashboard.
 Yellow and red highlights help you spot warnings and critical readings from
 the flight. **MIN** and **MAX** mark the lowest and highest recorded values.
 
+The charts cover the flight from its start to its end and show it as the
+[Chart panel](../panels/chart.md) does. A pause in recording leaves a small gap
+with a faint line joining the values on either side. Triangles on the bottom
+axis mark each disarm (pointing down) and re-arm (pointing up) during the
+flight. Missing telemetry breaks the line.
+
 ![Flight debrief showing flight 42 with RX battery, Link, Altitude and Current tiles](../assets/editor/debrief-view.png)
 
 ## Configure the debrief

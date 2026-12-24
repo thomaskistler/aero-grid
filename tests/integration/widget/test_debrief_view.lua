@@ -80,10 +80,11 @@ end
 -- A fake debrief at the 12-tile maximum: two compact tiles, the rest wide,
 -- each with two series, one with thresholds.
 local chartColumns = context.chartColumns
+-- Each series resumes after a pause at 500.
 local function store(width, curve)
     local columns = chartColumns.new(width, 1000, nil, { passive = true })
     for at = 0, 1000, 5 do
-        columns:sample(at, curve(at), false, false, 0)
+        columns:sample(at, curve(at), at == 500, at == 500, 0)
     end
     return columns
 end
@@ -143,6 +144,7 @@ local function makeResult(title)
     return {
         duration = 72300,
         tiles = tiles,
+        marks = { { at = 200, armed = false }, { at = 200, armed = true }, { at = 600, armed = false } },
         flight = 42,
         model = "Edge 540",
         started = {
@@ -233,6 +235,23 @@ assert(state.ui.content.properties.scrollDir == 0, "Lua alone scrolls the debrie
 for _, item in ipairs(state.items) do
     assert(item.built and item.complete, "every tile is built before the view opens")
     assert(item.box.properties.scrollDir == 0, "tile containers must not consume drag gestures")
+    -- As on the Chart panel: a connector across each series' pause, and
+    -- triangles on the bottom axis, down for disarming and up for arming.
+    local lines, down, up = 0, 0, 0
+    local bottom = item.area.y + item.area.h
+    for _, child in ipairs(item.box.children) do
+        local pts = child.properties.pts
+        if child.kind == "line" then
+            lines = lines + 1
+            assert(child.properties.opacity == context.chartColumnsRenderer.CONNECTOR_OPACITY)
+        elseif child.kind == "triangle" then
+            assert(math.max(pts[1][2], pts[3][2]) == bottom, "markers sit on the bottom axis")
+            down = down + (pts[3][2] > pts[1][2] and 1 or 0)
+            up = up + (pts[3][2] < pts[1][2] and 1 or 0)
+        end
+    end
+    assert(lines == 2, "a connector per pause, got " .. lines)
+    assert(down == 2 and up == 1, "a marker per arming and disarming")
 end
 
 -- Every tile size keeps a third of its height for the plot, with each label

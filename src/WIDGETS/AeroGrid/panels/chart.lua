@@ -1206,20 +1206,14 @@ applyMarkers = function(context, item, allowance)
                 or item.style == "arm" and marker.footerLeft ~= context.durationLeft
             then
                 if item.style == "arm" then
-                    local half = math.min(3, job.area.w // 2)
-                    local x =
-                        math.max(job.area.x + half, math.min(job.area.x + job.area.w - half, job.area.x + column - 1))
-                    local bottom = job.area.y + job.area.h
-                    local height = math.min(5, job.area.h)
-                    if x + half > context.durationLeft then
-                        bottom = math.max(job.area.y + height, math.min(bottom, context.durationTop - 1))
-                    end
-                    local base, tip = bottom, bottom - height
-                    if key < 0 then
-                        base, tip = tip, base
-                    end
                     local options = {
-                        pts = { { x - half, base }, { x + half, base }, { x, tip } },
+                        pts = context.columnRendererModule.triangle(
+                            job.area,
+                            column,
+                            key > 0,
+                            context.durationLeft,
+                            context.durationTop
+                        ),
                         color = context.theme.color.textFaint,
                     }
                     if marker then
@@ -1263,15 +1257,16 @@ applyMarkers = function(context, item, allowance)
     return false, used
 end
 
--- Pause connectors are one faint solid line in the series color.
-local CONNECTOR_OPACITY = 128
-
 local function applyConnector(context, item, run, allowance)
     local cost = run.connector and 200 or 300
     if allowance < cost then
         return false, 0
     end
-    local options = { pts = { run.pts[1], run.pts[run.size] }, color = item.color, opacity = CONNECTOR_OPACITY }
+    local options = {
+        pts = { run.pts[1], run.pts[run.size] },
+        color = item.color,
+        opacity = context.columnRendererModule.CONNECTOR_OPACITY,
+    }
     if run.connector then
         run.connector:set(options)
         lvgl.show(run.connector)
@@ -1653,15 +1648,12 @@ local function finishColumns(context, allowance)
                     end
                     saved = saved or {}
                     item.connectors[work.index] = saved
-                    local function y(value)
-                        local fraction =
-                            math.max(0, math.min(1, (value - published.low) / (published.high - published.low)))
-                        return context.area.y + math.floor((1 - fraction) * context.area.h + 0.5)
-                    end
-                    saved.pts = {
-                        { context.area.x + math.floor(values[1] + 0.5), y(values[2]) },
-                        { context.area.x + math.floor(values[3] + 0.5), y(values[4]) },
-                    }
+                    saved.pts = context.columnRendererModule.connectorPoints(
+                        context.area,
+                        published.low,
+                        published.high,
+                        values
+                    )
                     saved.size = 2
                     saved.key = nil
                     work.prepared = true
