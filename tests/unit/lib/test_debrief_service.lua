@@ -501,11 +501,22 @@ do
 end
 
 --- Capture one flight from a fake history of `knots` ({ at, value, broken }).
-local function fake(knots, from, to, series, width)
+--- `pauses` lists recording break times and `arms` { at, armed } boundaries.
+local function fake(knots, from, to, series, width, pauses, arms)
     local feed = { first = 1, last = #knots, count = #knots }
     local source = {}
+    pauses, arms = pauses or {}, arms or {}
     function source:session()
-        return { flightLast = 1 }
+        return { flightLast = 1, resumeFirst = 1, resumeLast = #pauses, armFirst = 1, armLast = #arms }
+    end
+    function source:recordingBreak(_, index)
+        return pauses[index]
+    end
+    function source:armBoundary(_, index)
+        local arm = arms[index]
+        if arm then
+            return arm[1], arm[2]
+        end
     end
     function source:subscribe()
         return feed
@@ -525,7 +536,7 @@ local function fake(knots, from, to, series, width)
     recorder.handled = 0
     drain(recorder, 0)
     runtime.byId.history = history
-    return recorder:result().tiles[1].series
+    return recorder:result().tiles[1].series, recorder:result()
 end
 local all = {
     { source = "X", statistic = "min" },
@@ -578,6 +589,22 @@ do
         drawn = drawn + (dropped.columns.kinds[slot] and 1 or 0)
     end
     assert(drawn < 20, "nothing is drawn after the signal was last seen")
+end
+
+-- Markers are placed in each plot's own columns, pause gaps included, before
+-- duplicates are dropped: two disarms either side of a pause stay apart. A
+-- boundary late in the flight stays on the last column.
+do
+    local knots = { { 0, 1 }, { 505, 2, true }, { 1000, 3 } }
+    local arms = { { 501, false }, { 510, false }, { 999, true } }
+    local series, result = fake(knots, 0, 1000, { { source = "X", statistic = "max" } }, 80, { 505 }, arms)
+    local store = series[1].columns
+    local keys = result.marks[80]
+    equal(#keys, 3, "every boundary is marked")
+    equal(keys[1], -(math.floor(store:pixel(501, true) + 0.5) + 1), "a disarm before the pause")
+    equal(keys[2], -(math.floor(store:pixel(510, true) + 0.5) + 1), "a disarm after the pause")
+    assert(keys[1] - keys[2] > store.breakWidth, "the pause gap separates them")
+    equal(keys[3], 80, "the arming at the flight's end stays on the plot")
 end
 
 -- A flight with a single sample.
@@ -636,14 +663,13 @@ do
     equal(string.format("%02d:%02d", started.hour, started.min), "00:33", "start is 930 s before 00:48:50")
 end
 
--- Debrief columns match the Chart panel's for the same history: a pause in
--- the flight leaves a gap with a connector across it, and no marker shows at
--- the flight's start or end.
-do
-    -- Flight events of earlier tests lie before this history attached.
-    local origin = 400000
+--- Fly from `origin + 1000` to `origin + finish` with the editor open while
+--- `editing(now)`, recording one debrief series of `curve` on a `width` pixel
+--- plot and, beside it, a Chart panel column consumer with the same window and
+--- gap fed the same samples. Returns the debrief result and both column stores.
+local function compare(origin, finish, width, editing, curve)
     local recorder = boot()
-    recorder:configure({ tiles = { tile({ { source = "V", statistic = "max" } }) } }, { 60 })
+    recorder:configure({ tiles = { tile({ { source = "V", statistic = "max" } }) } }, { width })
     local feed = recorder.feeds[1][1]
     local seen = {}
     local observer = {
@@ -653,35 +679,25 @@ do
         reset = function() end,
     }
     history:observeSamples(feed, observer)
-    -- A new value every poll, so each poll is a history entry.
-    local wave = {
-        V = function(t)
-            return 10 + t % 700 / 10
-        end,
-    }
     poll(origin + 900, false, {})
-    for now = origin + 1000, origin + 3000, 10 do
+    for now = origin + 1000, origin + finish, 10 do
         if now == origin + 1020 then
             event("start", origin + 1000)
         end
-        -- Opening the editor pauses recording.
-        runtime.host = now >= origin + 1800 and now < origin + 2300 and { editorUi = true } or nil
-        poll(now, true, wave)
+        runtime.host = editing(now - origin) and { editorUi = true } or nil
+        poll(now, true, { V = curve })
     end
     runtime.host = nil
-    poll(origin + 3010, false, wave)
-    event("end", origin + 3010)
-    for now = origin + 3020, origin + 3100, 10 do
+    poll(origin + finish + 10, false, { V = curve })
+    event("end", origin + finish + 10)
+    for now = origin + finish + 20, origin + finish + 100, 10 do
         poll(now, false, {})
     end
-    drain(recorder, origin + 3200)
+    drain(recorder, origin + finish + 200)
     history:unobserveSamples(feed, observer)
     local result = assert(recorder:result(), "the paused flight is captured")
-    equal(result.duration, 1510, "the pause takes no flight time")
-    equal(#result.marks, 0, "the flight's own arming and final disarm are not marked")
     local store = result.tiles[1].series[1].columns
-    equal(store.breakWidth, 15, "pause gaps take at most a quarter of the plot")
-    local chart = runtime.chartColumns.attach(history, feed, 60, {
+    local chart = runtime.chartColumns.attach(history, feed, width, {
         window = store.window,
         breakWidth = store.breakWidth,
         recording = { history = history, session = history:session() },
@@ -693,19 +709,88 @@ do
     end
     local map = chart.map
     chart:destroy()
+    return result, store, map
+end
+
+--- Drawn columns and connectors must match; with `exact`, every column kind.
+local function same(store, map, exact)
+    local function drawn(kind)
+        return (exact or kind == "data" or kind == "hold") and kind or nil
+    end
+    for slot = 1, store.width do
+        local kind = drawn(store.kinds[slot])
+        equal(kind, drawn(map.kinds[slot]), "column " .. slot .. " kind")
+        if kind then
+            equal(store.low[slot], map.low[slot], "column " .. slot .. " low")
+            equal(store.high[slot], map.high[slot], "column " .. slot .. " high")
+            equal(store.froms[slot], map.froms[slot], "column " .. slot .. " incoming value")
+        end
+    end
+    equal(#store.seams, #map.seams, "connectors")
+    for index, seam in ipairs(store.seams) do
+        equal(table.concat(seam, ","), table.concat(map.seams[index], ","), "connector " .. index)
+    end
+    equal(store.breakLast, map.breakLast, "dropout markers")
+end
+
+-- A new value every poll, so each poll is a history entry.
+local function wave(t)
+    return 10 + t % 700 / 10
+end
+
+-- Debrief columns match the Chart panel's for the same history: a pause in
+-- the flight leaves a gap with a connector across it, and no marker shows at
+-- the flight's start or end. Flight events of earlier tests lie before these
+-- histories attached, so each flight starts later.
+do
+    local result, store, map = compare(400000, 3000, 60, function(t)
+        return t >= 1800 and t < 2300
+    end, wave)
+    equal(result.duration, 1510, "the pause takes no flight time")
+    equal(#result.marks[60], 0, "the flight's own arming and final disarm are not marked")
+    equal(store.breakWidth, 24, "a short flight has the Chart panel's widest gap")
+    same(store, map, true)
     local paused = 0
     for slot = 1, 60 do
-        equal(store.kinds[slot], map.kinds[slot], "column " .. slot .. " kind")
-        equal(store.low[slot], map.low[slot], "column " .. slot .. " low")
-        equal(store.high[slot], map.high[slot], "column " .. slot .. " high")
-        equal(store.froms[slot], map.froms[slot], "column " .. slot .. " incoming value")
         paused = paused + (store.kinds[slot] == "pause" and store.widths[slot] or 0)
     end
     assert(paused >= store.breakWidth - 1, "the pause leaves a gap")
     equal(#store.seams, 1, "a connector joins the values either side of the pause")
-    equal(table.concat(store.seams[1], ","), table.concat(map.seams[1], ","))
-    equal(store.breakLast, map.breakLast, "a pause is not a telemetry dropout")
     equal(store.kinds[60], "data", "the flight fills the plot")
+end
+
+-- Missing telemetry next to a pause draws no connector, as on the Chart
+-- panel, and the pause still leaves its gap.
+do
+    local result, store, map = compare(450000, 3000, 60, function(t)
+        return t >= 1800 and t < 2300
+    end, function(t)
+        local flight = t % 10000
+        if flight >= 1770 and flight < 1800 or flight >= 2300 and flight < 2330 then
+            return nil
+        end
+        return wave(t)
+    end)
+    equal(result.duration, 1510)
+    same(store, map)
+    equal(#store.seams, 0, "no connector across missing telemetry")
+    -- Recording resumes 800 ticks into the flight; the line 30 ticks later.
+    local resumedAt = store:bucketOf(830, 1) + 1
+    equal(store.kinds[resumedAt], "data", "the line resumes after the gap")
+    assert(resumedAt - store:bucketOf(790, 0) - 1 > store.breakWidth, "the pause still leaves its gap")
+end
+
+-- Many pauses: gaps narrow as the Chart panel's automatic window steps up
+-- until the flight and its gaps fit, and connectors stay within its bound.
+do
+    local result, store, map = compare(470000, 4000, 100, function(t)
+        return t % 250 >= 200 and t % 250 < 230
+    end, wave)
+    equal(store.breakWidth, 6, "eleven pauses fit a four-minute window's 6 px gaps")
+    same(store, map, true)
+    equal(#store.seams, 100 // 48, "connectors stay within the Chart panel's bound")
+    equal(store.overflowed, nil, "the flight and its gaps fit the plot")
+    equal(store.kinds[100], "data", "the flight fills the plot")
 end
 
 -- Disarm and arm cycles inside one flight, kept open as Require receiver
@@ -746,12 +831,12 @@ do
     drain(recorder, origin + 4200)
     local result = assert(recorder:result(), "the flight with disarm cycles is captured")
     equal(result.duration, 2810, "only the editing pause stops flight time")
-    local marks = {}
-    for _, mark in ipairs(result.marks) do
-        marks[#marks + 1] = (mark.armed and "arm@" or "disarm@") .. mark.at
-    end
-    equal(table.concat(marks, " "), "disarm@500 arm@500 disarm@1300 arm@1400", "every cycle in the flight is marked")
     local voltage, current = result.tiles[1].series[1].columns, result.tiles[1].series[2].columns
+    local expected = {}
+    for index, mark in ipairs({ { 500, false }, { 500, true }, { 1300, false }, { 1400, true } }) do
+        expected[index] = runtime.chartColumns.markerKey(voltage:pixel(mark[1], not mark[2]), 80, mark[2], true)
+    end
+    equal(table.concat(result.marks[80], " "), table.concat(expected, " "), "every cycle in the flight is marked")
     local before = math.floor(voltage:pixel(500, true) + 0.5)
     local after = math.floor(voltage:pixel(500, false) + 0.5)
     equal(after - before, voltage.breakWidth, "disarming falls before the pause gap, arming after it")

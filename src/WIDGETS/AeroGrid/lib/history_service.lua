@@ -637,7 +637,9 @@ local function record(entry, value, at, segment)
         return
     end
     if broken then
-        write(entry, at, value, true, entry.segment ~= nil and entry.segment ~= segment)
+        -- A resumed knot continues straight from the value before the pause;
+        -- after missing telemetry it is only a break, so replay draws no connector.
+        write(entry, at, value, true, entry.segment ~= nil and entry.segment ~= segment and not entry.gap)
         entry.anchorAt, entry.anchor = at, value
     elseif value ~= entry.anchor then
         write(entry, at, value, false)

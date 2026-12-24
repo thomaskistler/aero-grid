@@ -643,12 +643,15 @@ local function markBoundary(context, item, pass, at, armed)
     then
         return
     end
-    local x = timeX(context, at, item.style == "arm" and not armed)
-    if fixed and (x >= context.area.x + context.area.w or x < context.area.x) then
+    -- Break markers pass no `armed`, so only a disarm falls before a pause.
+    local key = context.columnModule.markerKey(
+        timeX(context, at, armed == false) - context.area.x,
+        fixed and context.area.w,
+        armed
+    )
+    if not key then
         return
     end
-    local column = x - context.area.x + 1
-    local key = item.style == "arm" and not armed and -column or column
     if not pass.marked[key] then
         pass.marked[key] = true
         pass.markerColumns[#pass.markerColumns + 1] = key

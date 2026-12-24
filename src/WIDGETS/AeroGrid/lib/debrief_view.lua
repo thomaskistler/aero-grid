@@ -686,7 +686,7 @@ local function buildLines(host, item)
         series = series,
         columnConsumers = consumers,
     })
-    item.shade, item.decor = nil, { series = 1, index = 1, mark = 1, marked = {} }
+    item.shade, item.decor = nil, { series = 1, index = 1, mark = 1 }
 end
 
 --- Pause connectors, then arming and disarming triangles, as on the Chart
@@ -713,23 +713,18 @@ local function decorate(host, state, item, allowance)
             decor.series, decor.index = decor.series + 1, 1
         end
     end
-    local marks, store = state.result.marks or {}, series[1] and series[1].columns
-    while store and decor.mark <= #marks do
+    -- Marker keys are columns from 1, negative for a disarm, per plot width.
+    local keys = state.result.marks and state.result.marks[area.w] or {}
+    while decor.mark <= #keys do
         if allowance < view.MARK_COST then
             return
         end
         allowance = allowance - view.MARK_COST
-        local mark = marks[decor.mark]
-        -- Disarming falls before a pause gap, arming after it.
-        local column = math.floor(store:pixel(mark.at, not mark.armed) + 0.5) + 1
-        local key = mark.armed and column or -column
-        if column >= 1 and column <= area.w and not decor.marked[key] then
-            decor.marked[key] = true
-            lvgl.triangle(box, {
-                pts = renderer.triangle(area, column, mark.armed),
-                color = host.theme.color.textFaint,
-            })
-        end
+        local key = keys[decor.mark]
+        lvgl.triangle(box, {
+            pts = renderer.triangle(area, math.abs(key), key > 0),
+            color = host.theme.color.textFaint,
+        })
         decor.mark = decor.mark + 1
     end
     item.decor, item.built = nil, true

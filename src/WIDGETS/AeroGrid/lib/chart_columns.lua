@@ -121,6 +121,20 @@ function columns:bucketOf(at, gaps)
         + (gaps - self.gapBase) * self.breakWidth
 end
 
+--- Marker key of a boundary `pixel` columns into a `width` pixel plot: its
+--- column from 1, negative for a disarm (`armed == false`). Outside the plot
+--- it is nil, or with `clamp` the nearest edge column; without `width` it is
+--- never filtered. A disarm is placed with `pixel(at, true)`, before a pause gap.
+function columns.markerKey(pixel, width, armed, clamp)
+    local column = math.floor(pixel + 0.5) + 1
+    if clamp then
+        column = math.max(1, math.min(width, column))
+    elseif width and (column < 1 or column > width) then
+        return nil
+    end
+    return armed == false and -column or column
+end
+
 function columns:seamConnectors()
     return self.seams
 end
