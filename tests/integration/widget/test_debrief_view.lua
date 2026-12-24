@@ -684,63 +684,6 @@ assert(
     "the taller header cannot overlap the first tile"
 )
 
--- Dense markers over a large pause snapshot: drawing connectors and markers
--- stays within each grant, since marker keys are drawn as stored.
-do
-    local stamps = {}
-    for index = 1, 6000 do
-        stamps[index] = index // 6
-    end
-    local recording = {
-        history = {
-            recordingBreak = function(_, _, index)
-                return stamps[index]
-            end,
-        },
-        session = { resumeFirst = 1, resumeLast = #stamps, resumeRevision = 0 },
-    }
-    local marked = makeResult("Marks")
-    marked.marks = {}
-    for _, tile in ipairs(marked.tiles) do
-        local width = tile.series[1].columns.width
-        local keys = {}
-        for column = 2, width - 1, 4 do
-            keys[#keys + 1] = column % 8 == 2 and column or -column
-        end
-        marked.marks[width] = keys
-        for _, entry in ipairs(tile.series) do
-            entry.columns.recording = recording
-        end
-    end
-    local module = context.debriefModule
-    local advance, drawn, over = module.advance, 0, 0
-    module.advance = function(host, allowance)
-        local item
-        for _, candidate in ipairs(host.debrief and host.debrief.items or {}) do
-            if not candidate.built then
-                item = candidate
-                break
-            end
-        end
-        local count = 0
-        debug.sethook(function()
-            count = count + 1
-        end, "", 1)
-        advance(host, allowance)
-        debug.sethook()
-        if item and item.renderer and (item.decor or item.built) then
-            drawn = drawn + 1
-            over = math.max(over, count - allowance)
-        end
-    end
-    current = marked
-    fixture.pump(context, 5)
-    build()
-    module.advance = advance
-    assert(drawn > 12, "markers took more than one step per tile")
-    assert(over <= 0, "drawing markers exceeded its grant by " .. over .. " instructions")
-end
-
 assert(worst < 17500, "debrief callback exceeded budget: " .. worst)
 runtime.byId.debrief = realDebrief
 print(

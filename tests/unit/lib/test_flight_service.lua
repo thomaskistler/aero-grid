@@ -220,6 +220,67 @@ end
 
 do
     local owner, radio, step = fixture()
+    local clock = { year = 2026, mon = 12, day = 31, hour = 23, min = 59, sec = 58 }
+    owner.env.getDateTime = function()
+        radio.dateReads = radio.dateReads + 1
+        return clock
+    end
+    radio.external = { [8] = 842 }
+    local settings = config.resolve(owner.document.flight)
+    settings.countSource = "gv9"
+    owner:setDocument({ revision = 2, flight = settings })
+    step(3)
+    radio.arms[1] = true
+    step(15)
+    local start = owner:boundaries(0)[1]
+    equal(start.header, nil, "only completed flights need a header snapshot")
+    equal(radio.dateReads, 0, "active flight polls do not read the wall clock")
+    radio.arms[1], radio.rssi = false, 0
+    step(15)
+    local ended = owner:boundaries(0)[2]
+    local header = assert(ended.header)
+    equal(header.flight, 842, "use the external displayed count, not the internal count")
+    equal(header.model, "Test")
+    equal(header.startedAt, start.at)
+    equal(header.observedAt, ended.observedAt)
+    equal(header.identity.sequence, ended.sequence)
+    equal(header.identity.epoch, ended.epoch)
+    equal(radio.dateReads, 1)
+    clock.year, clock.min = 2027, 0
+    radio.external[8] = 843
+    owner.env.getInfo = function()
+        return { filename = radio.filename, name = "Renamed" }
+    end
+    step(3)
+    equal(owner.view.displayCount, 843)
+    equal(header.flight, 842, "later counts cannot relabel a completed flight")
+    equal(header.model, "Test", "later model names cannot relabel a completed flight")
+    equal(header.date.year, 2026, "copy the clock rather than retaining the API's table")
+    equal(header.date.min, 59)
+    for _, target in ipairs({ header, header.date, header.identity }) do
+        assert(not pcall(function()
+            target.changed = true
+        end), "published header metadata must be read-only")
+    end
+    owner.env.getDateTime = nil
+    owner.env.getGlobalVariableDetails = function()
+        return { prec = 1 }
+    end
+    radio.arms[1], radio.rssi = true, 80
+    step(15)
+    radio.arms[1], radio.rssi = false, 0
+    step(15)
+    local unknown = owner:boundaries(0)[4].header
+    equal(unknown.flight, nil, "an unavailable count stays unknown")
+    equal(unknown.date, nil, "a missing clock stays unknown")
+    assert(unknown.identity.sequence ~= header.identity.sequence, "successive flights have distinct identities")
+    owner:reset("other.yml")
+    assert(owner.epoch ~= header.identity.epoch, "model changes establish a different identity epoch")
+    equal(header.date.year, 2026, "reset cannot change an earlier snapshot")
+end
+
+do
+    local owner, radio, step = fixture()
     radio.external = { [7] = 2, [8] = 501 }
     local values = config.resolve(owner.document.flight)
     values.countSource = "gv9"
@@ -251,6 +312,35 @@ do
     equal(owner.view.count, 41, "invalid external data must not block internal counting")
     equal(radio.external[8], 501)
     equal(radio.external[7], 2)
+end
+
+for _, source in ipairs({ "gv9", "gv8gv9" }) do
+    for _, available in ipairs({ true, false }) do
+        local owner, radio, step = fixture()
+        radio.external = { [7] = 2, [8] = 842 }
+        local settings = config.resolve(owner.document.flight)
+        settings.countSource = source
+        owner:setDocument({ revision = 2, flight = settings })
+        step(3)
+        radio.arms[1] = true
+        step(15)
+        radio.arms[1], radio.rssi = false, 0
+        repeat
+            step(1)
+        until owner.session.disarmedAt
+        while radio.now + 20 - owner.session.disarmedAt < 100 do
+            step(1)
+        end
+        assert(owner.view.active, "the completion callback has not run yet")
+        equal(owner.view.displayCount, source == "gv9" and 842 or 2842)
+        radio.external[7], radio.external[8] = 3, available and 843 or 1000
+        step(1)
+        local ended = assert(owner:boundaries(0)[2], "this callback confirms the end")
+        local expected = available and (source == "gv9" and 843 or 3843) or nil
+        equal(ended.header.flight, expected, "completion must snapshot the current validated external count")
+        equal(owner.view.displayCount, expected)
+        equal(owner.view.countAvailable, available)
+    end
 end
 
 do
@@ -463,7 +553,7 @@ equal(radio.commands[#radio.commands], false, "pinned old-arm completion clears 
 equal(radio.sounds, 0)
 equal(#radio.lines, 0, "completed flights must not write CSV rows")
 equal(radio.fileAccesses, 0, "flight detection must not access CSV files")
-equal(radio.dateReads, 0, "flight detection must not read the wall clock for CSV timestamps")
+equal(radio.dateReads, 1, "only flight completion snapshots the wall clock for the debrief")
 local boundaries = owner:boundaries(0)
 equal(#boundaries, 2)
 equal(boundaries[2].kind, "end")
@@ -611,7 +701,7 @@ equal(events[2].reason, "smart-altitude")
 equal(radio.sounds, 0)
 equal(#radio.lines, 0)
 equal(radio.fileAccesses, 0)
-equal(radio.dateReads, 0)
+equal(radio.dateReads, 1)
 equal(radio.commands[#radio.commands], false)
 
 owner, radio, step = fixture()

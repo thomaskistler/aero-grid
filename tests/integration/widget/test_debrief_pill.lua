@@ -363,4 +363,131 @@ assert(lightUi.fill.properties.color == lcd.RGB(0x0F6B78), "the ready light bar 
 assert(lightUi.bottom.properties.color == lightUi.fill.properties.color, "the full ready bar uses one color")
 assert(lightUi.arrow.properties.color == lcd.RGB(0xFFFFFF), "the light ready arrow uses white")
 assert(lightUi.label.properties.color == lcd.RGB(0xFFFFFF), "the light ready label stays white")
+
+-- A real flight ending with the editor open must not leave a debrief or pill
+-- behind after a paused bench re-arm, including when the editor closes.
+do
+    local path = fixture.makeWidget(
+        "paused-rearm-pill",
+        [[
+version: 5
+grid:
+  columns: 4
+  rows: 4
+panels:
+  - id: voltage
+    type: metric
+    col: 0
+    row: 0
+    colSpan: 2
+    rowSpan: 2
+    config:
+      metrics:
+        - source: RxBt
+          label: Pack
+]]
+    )
+    local flightConfig = fixture.module("lib/flight_config.lua")
+    fixture.modelSettings({
+        armed = "L01",
+        flightCount = 0,
+        flight = flightConfig.resolve({ minFlightDuration = 1, disarmDuration = 1, countSource = "gv9" }),
+    }, path)
+    model.setGlobalVariable(8, 0, 842)
+    fixture.radio.fields.ch3 = { id = 306, name = "ch3" }
+    fixture.radio.values[306], fixture.radio.rssi, fixture.radio.logicalSwitches[1] = 0, 80, false
+    local pausedDefinition = fixture.module("main.lua")
+    local paused = fixture.createLoaded(nil, { Layout = "Default", Theme = 3 }, path, pausedDefinition)
+    assert(
+        fixture.pumpUntil(paused, function(host)
+            return not host.debriefDerivePending and host.serviceRuntime.byId.debrief ~= nil
+        end, 400, 5),
+        "the real recorder is configured"
+    )
+    fixture.radio.logicalSwitches[1] = true
+    assert(
+        fixture.pumpUntil(paused, function(host)
+            return host.flightBroker.state.active
+        end, 200, 5),
+        "the flight starts"
+    )
+    fixture.pump(paused, 40, 5)
+    paused.editorController.openEditor(paused)
+    assert(
+        fixture.pumpUntil(paused, function(host)
+            return host.editorUi and not host.editorUi.buildStage
+        end, 400, 5),
+        "the editor opens during the flight"
+    )
+    local recorder = paused.serviceRuntime.byId.debrief
+    local refresh, update = pausedDefinition.refresh, recorder.update
+    local captureBegan, endCost, captureCost
+    function recorder:update(...)
+        local job, result = self.job, self.latest
+        local used, busy = update(self, ...)
+        if not job and (self.job or self.latest and self.latest ~= result) then
+            captureBegan = true
+        end
+        return used, busy
+    end
+    function pausedDefinition.refresh(...)
+        local completed, count = paused.flightBroker.state.completedAt, 0
+        captureBegan = false
+        fixture.lvglMock.setPropertyValidation(false)
+        fixture.lvglMock.setCallCounting(false)
+        fixture.lcdMock.setTextMeasurement(false)
+        debug.sethook(function()
+            count = count + 1
+        end, "", 200)
+        refresh(...)
+        debug.sethook()
+        fixture.lvglMock.setPropertyValidation(true)
+        fixture.lvglMock.setCallCounting(true)
+        fixture.lcdMock.setTextMeasurement(true)
+        if paused.flightBroker.state.completedAt ~= completed then
+            endCost = count * 200
+        end
+        if captureBegan then
+            captureCost = count * 200
+        end
+    end
+    fixture.radio.logicalSwitches[1], fixture.radio.rssi = false, 0
+    assert(
+        fixture.pumpUntil(paused, function()
+            return recorder:result() ~= nil
+        end, 400, 5),
+        "the paused flight produces a debrief"
+    )
+    pausedDefinition.refresh, recorder.update = refresh, update
+    assert(endCost and captureCost, "measure callbacks that actually confirm an end and begin capture")
+    assert(endCost < 20000 and captureCost < 20000, "flight end and capture callbacks stay within the firmware budget")
+    print(
+        string.format(
+            "  external-count flight end callback: %d; capture-begin callback: %d instructions",
+            endCost,
+            captureCost
+        )
+    )
+    local session = recorder.session
+    local elapsed = session.elapsed
+    fixture.pump(paused, 220, 5)
+    fixture.radio.logicalSwitches[1] = true
+    assert(
+        fixture.pumpUntil(paused, function()
+            return recorder:result() == nil
+        end, 200, 5),
+        "the paused bench re-arm clears the real debrief"
+    )
+    assert(session.elapsed == elapsed, "recording stayed paused throughout the bench re-arm")
+    paused.editorUi.exitCommand = { action = "discard" }
+    assert(
+        fixture.pumpUntil(paused, function(host)
+            return not host.editorUi and not host.editorRestore and not host.debrief
+        end, 400, 5),
+        "the editor closes without restoring the cleared debrief"
+    )
+    fixture.pump(paused, 40, 5)
+    assert(not recorder:result() and not paused.debrief and not pill(paused), "the debrief and pill stay cleared")
+    assert(#paused.errors == 0, table.concat(paused.errors, "\n"))
+end
 print("Debrief pill integration passed; worst callback: " .. worst .. " instructions")

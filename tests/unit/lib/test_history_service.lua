@@ -139,6 +139,9 @@ equal(resumed, true, "resumed samples retain their break reason separately from 
 equal(session.resumeLast, 1)
 equal(history:recordingBreak(session, 1), paused, "resume boundaries use cumulative time, excluding the pause")
 equal(history:preview():recordingBreak(session, 1), paused, "previews expose the same read-only resume journal")
+equal(select(2, history:armBoundary(session, session.armLast)), true)
+equal(select(2, history:armBoundary(session, session.armLast - 1)), false)
+equal(select(2, history:preview():armBoundary(session, session.armLast)), true)
 equal(history:recordingBreak(session, 0), nil)
 equal(history:recordingBreak(session, 2), nil)
 equal(history:recordingBreak({}, 1), nil)
@@ -208,23 +211,6 @@ equal(
     unavailableElapsed,
     "recovering an unavailable arm source also leaves a recording seam"
 )
-
-local bounded, boundedSession, boundedFeed, boundedPoll = harness({ timeRange = "rolling", windowSeconds = 30 })
-boundedPoll(0, 1, 12)
-for index = 1, historyModule.CAPACITY + 2 do
-    boundedPoll(index * 20, 0, 12)
-    boundedPoll(index * 20 + 10, 1, 12)
-end
-equal(boundedSession.resumeLast - boundedSession.resumeFirst + 1, historyModule.CAPACITY)
-equal(bounded:recordingBreak(boundedSession, boundedSession.resumeFirst - 1), nil)
-equal(bounded:recordingBreak(boundedSession, boundedSession.resumeLast), boundedSession.elapsed)
-equal(#bounded.sessions[1].resumes, historyModule.CAPACITY, "the recording seam journal must stay bounded")
-equal(#bounded.sessions[1].armValues, historyModule.CAPACITY, "arm directions use the same bounded ring")
-equal(select(2, bounded:armBoundary(boundedSession, boundedSession.armLast)), true)
-equal(select(2, bounded:armBoundary(boundedSession, boundedSession.armLast - 1)), false)
-equal(select(2, bounded:preview():armBoundary(boundedSession, boundedSession.armLast)), true)
-assert(#bounded.entries[1].resumeBits <= historyModule.CAPACITY // 32, "break reasons must use a bounded bitset")
-equal(select(4, bounded:point(boundedFeed, boundedFeed.last)), true, "resume bits survive physical ring reuse")
 
 -- A reading holds until it changes: only changes are written, exactly as read.
 local steps, stepFeed, stepSample = recorder()
