@@ -442,8 +442,8 @@ local function reported(tiles)
     return shown
 end
 
---- One unit of capture work: one search step, one knot read or one knot's
---- projection into columns. Returns true when the series is done.
+--- One unit of capture work: one search step, one knot read or one column
+--- sample. Returns true when the series is done.
 local function work(self, job, series)
     local high = series.high
     if high then
@@ -461,22 +461,15 @@ local function work(self, job, series)
         series.index, series.high = low, nil
         return false
     end
-    if series.pendingAt == nil then
-        local index = series.index
-        local at, value, broken, resumed = nil, nil, nil, nil
-        if index then
-            at, value, broken, resumed = self.history:point(series.feed, index)
-        end
-        if at == nil then
-            return true
-        end
-        series.index = index + 1
-        series.pendingAt, series.pendingValue, series.pendingBroken, series.pendingResumed = at, value, broken, resumed
-        return false
+    local index = series.index
+    local at, value, broken, resumed = nil, nil, nil, nil
+    if index then
+        at, value, broken, resumed = self.history:point(series.feed, index)
     end
-    local at, value, broken, resumed =
-        series.pendingAt, series.pendingValue, series.pendingBroken, series.pendingResumed
-    series.pendingAt = nil
+    if at == nil then
+        return true
+    end
+    series.index = index + 1
     local previousAt, previousValue = series.knotAt, series.knotValue
     series.knotAt, series.knotValue = at, value
     if at < job.start then
