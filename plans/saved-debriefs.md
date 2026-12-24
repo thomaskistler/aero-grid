@@ -93,8 +93,9 @@ radio.
 
 Implement the storage layout and debrief file format in
 `saved-debriefs-spec.md` (File format). Read and write fields with
-`string.pack`/`string.unpack` using fixed-size formats only. Do scaling in
-floating point and clamp after rounding, so 32-bit radios can't overflow.
+`string.pack`/`string.unpack` using fixed-size formats only. Compute chart
+positions in floating point and clamp after rounding, so 32-bit radios can't
+overflow.
 
 Expose a chunked encoder, a decoder that accepts arbitrary read boundaries,
 a helper that reads a file's `HEAD`, and helpers that build and parse file
@@ -115,10 +116,11 @@ the effective precision, and each tile's spans. Map `statistic` (including
 debrief with no tiles is saved with only `HEAD` and `END `.
 
 Use `chart_columns.lua` export and restore helpers to rebuild passive stores
-from the column count, recorded minimum and maximum, columns, levels, seam
-connectors and markers. The renderer relies on `map.last` and run widths
+from the column count, chart positions, levels, seam connectors and markers.
+The renderer relies on `map.last` and run widths
 (`chart_columns_renderer.lua`), so restore those exactly. Draw saved charts
-with the saved axis low and high instead of recomputing the range.
+directly on the `0` to `65535` position range, with threshold lines at their
+saved positions, instead of recomputing the range.
 
 ## Listing and loading (`lib/debrief_archive.lua`)
 

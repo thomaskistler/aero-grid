@@ -259,18 +259,21 @@ The spans are the tile's size as shown.
 | value type | `U1` | `0` float, `1` integer |
 | value | `F4` or `I4` | the statistic, by value type |
 | level | `U1` | worst level of the series |
-| threshold flags | `U1` | bit 0 warning, bit 1 critical |
+| threshold flags | `U1` | bit 0 warning, bit 1 critical, bit 2 warning line, bit 3 critical line |
 | [warning] | `F4` | bit 0 |
 | [critical] | `F4` | bit 1 |
-| minimum | `F4` | lowest charted value |
-| maximum | `F4` | highest charted value |
+| [warning line] | `U2` | bit 2, position on the axis |
+| [critical line] | `U2` | bit 3, position on the axis |
+| minimum | `F4` | lowest recorded value |
+| maximum | `F4` | highest recorded value |
 
 The axis is the one the chart was drawn with: the Debrief setup range, or
-the automatic range when none is set. Minimum and maximum are the recorded
-values the columns are scaled between, shared by all resolutions.
+the automatic range when none is set. Minimum and maximum are `0` for an
+empty chart.
 
 Thresholds are the warning and critical values in force when the flight
-ended, drawn as lines on the chart.
+ended. A threshold strictly inside the axis is drawn as a line and also has
+its line position; the line is drawn at that position.
 
 #### `COLS`
 
@@ -303,13 +306,15 @@ A `pause` record is the gap left where recording paused. A data column
 without an incoming value starts a new line segment, as after missing
 telemetry.
 
-Values are scaled to 16 bits between the series' minimum and maximum, using
-floating-point arithmetic:
+Values are positions on the series' axis, from `0` at the bottom to `65535`
+at the top, so a reading far off the chart doesn't move the ones on it:
 
-- stored = `floor((value - minimum) * 65535 / (maximum - minimum) + 0.5)`,
-  limited to 0 to 65535
-- value = `minimum + stored * (maximum - minimum) / 65535`
-- when minimum equals maximum, stored is `0` and value is the minimum.
+- a value at or below the axis bottom is `0`; at or above its top, `65535`
+- otherwise, the nearest integer to `(value - axis low) * 65535 / (axis high
+  - axis low)`, in floating point, using the live axis before it is rounded
+  to `F4`
+- a reader draws positions directly on a `0` to `65535` range and never
+  converts them back to readings.
 
 #### `LEVL`
 
@@ -338,9 +343,9 @@ Then, for each connector:
 | Field | Type | Value |
 | --- | --- | --- |
 | previous column | `U2` | last data column before the gap |
-| previous value | `U2` | its last value, scaled |
+| previous value | `U2` | its last value, as a position |
 | resumed column | `U2` | first data column after the gap |
-| resumed value | `U2` | its first value, scaled |
+| resumed value | `U2` | its first value, as a position |
 
 #### `MARK`
 
@@ -399,8 +404,8 @@ A debrief file is shown as **Damaged** if:
   anything follows `END `;
 - the checksum or file length doesn't match;
 - a field is out of its range, for example an unknown statistic or column
-  kind, a count of 0, a column past the column count, or a value that isn't
-  a finite number;
+  kind, a count of 0, a column past the column count, a threshold line
+  without its threshold, or a value that isn't a finite number;
 - it has more tiles or series than allowed.
 
 ## Not included
