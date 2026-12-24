@@ -664,10 +664,11 @@ do
 end
 
 --- Fly from `origin + 1000` to `origin + finish` with the editor open while
---- `editing(now)`, recording one debrief series of `curve` on a `width` pixel
---- plot and, beside it, a Chart panel column consumer with the same window and
---- gap fed the same samples. Returns the debrief result and both column stores.
-local function compare(origin, finish, width, editing, curve)
+--- `editing(t)` and disarmed while `disarmed(t)`, `t` counting from `origin`,
+--- recording one debrief series of `curve` on a `width` pixel plot and,
+--- beside it, a Chart panel column consumer with the same window and gap fed
+--- the same samples. Returns the debrief result and both column stores.
+local function compare(origin, finish, width, editing, curve, disarmed)
     local recorder = boot()
     recorder:configure({ tiles = { tile({ { source = "V", statistic = "max" } }) } }, { width })
     local feed = recorder.feeds[1][1]
@@ -685,7 +686,7 @@ local function compare(origin, finish, width, editing, curve)
             event("start", origin + 1000)
         end
         runtime.host = editing(now - origin) and { editorUi = true } or nil
-        poll(now, true, { V = curve })
+        poll(now, not (disarmed and disarmed(now - origin)), { V = curve })
     end
     runtime.host = nil
     poll(origin + finish + 10, false, { V = curve })
@@ -791,6 +792,101 @@ do
     equal(#store.seams, 100 // 48, "connectors stay within the Chart panel's bound")
     equal(store.overflowed, nil, "the flight and its gaps fit the plot")
     equal(store.kinds[100], "data", "the flight fills the plot")
+end
+
+--- The Chart panel's marker keys for arm boundaries inside the flight; a
+--- flight-only plot also keeps one that rounds past its last column.
+local function chartMarks(map, finish)
+    local session = history:session()
+    local keys, marked = {}, {}
+    for index = session.armFirst, session.armLast do
+        local at, armed = history:armBoundary(session, index)
+        if at > 0 and at < finish then
+            local key = runtime.chartColumns.markerKey(map:pixel(at, armed == false), map.width, armed, true)
+            if key and not marked[key] then
+                marked[key] = true
+                keys[#keys + 1] = key
+            end
+        end
+    end
+    return table.concat(keys, " ")
+end
+
+-- Pauses up to the overflow limit, at it and beyond it: gaps keep the Chart
+-- panel's width, and the debrief overflows as the Chart does. Markers pushed
+-- past the plot are hidden, as on the Chart.
+for index, count in ipairs({ 19, 20, 22 }) do
+    local result, store, map = compare(
+        520000 + index * 10000,
+        3500,
+        80,
+        function(t)
+            return t < 1000 + count * 100 and t % 100 >= 50 and t % 100 < 70
+        end,
+        wave,
+        function(t)
+            return t >= 2010 and t < 2030 or t >= 3310 and t < 3330
+        end
+    )
+    equal(store.breakWidth, 4, count .. " pauses have the narrowest gaps")
+    same(store, map, true)
+    local finish = select(2, history:flight(history:session(), 1))
+    equal(table.concat(result.marks[80], " "), chartMarks(map, finish), count .. " pauses: markers")
+    if count == 19 then
+        equal(store.overflowed, nil, "the flight and its gaps just fit")
+        equal(#result.marks[80], 4, "every boundary is shown")
+        local last = history:armBoundary(history:session(), history:session().armLast - 1)
+        assert(map:pixel(last, false) >= 79.5, "the late arming rounds past the last column")
+    else
+        assert(store.overflowed and map.overflowed, count .. " pauses overflow the plot")
+        assert(#result.marks[80] < 4, "boundaries past the plot are hidden")
+    end
+end
+
+--- Fly from `origin + 1000` with the arm state `armed(t)` and the editor
+--- open while `editing(t)`, starting the flight at `origin + 1000` and ending
+--- it at `origin + finish`; returns the captured debrief at 80 px.
+local function cycles(origin, finish, armed, editing)
+    local recorder = boot()
+    recorder:configure({ tiles = { tile({ { source = "V", statistic = "max" } }) } }, { 80 })
+    poll(origin + 500, false, {})
+    for now = origin + 600, origin + finish + 400, 10 do
+        local t = now - origin
+        if t == 1020 then
+            event("start", origin + 1000)
+        elseif t == finish + 20 then
+            event("end", origin + finish)
+        end
+        runtime.host = editing(t) and { editorUi = true } or nil
+        poll(now, armed(t), { V = wave })
+    end
+    runtime.host = nil
+    drain(recorder, origin + finish + 500)
+    return assert(recorder:result(), "the flight is captured")
+end
+
+-- A disarm and re-arm while the editor is open at the flight's end share its
+-- final recording time, and are still marked on the last column; the final
+-- disarm is not.
+do
+    local result = cycles(560000, 3000, function(t)
+        return t >= 1000 and (t < 2700 or t >= 2800 and t < 3000)
+    end, function(t)
+        return t >= 2500 and t < 3300
+    end)
+    equal(table.concat(result.marks[80], " "), "-80 80", "a cycle in a pause at the flight's end")
+end
+
+-- The same at the flight's start: arming, a disarm and a re-arm while the
+-- editor is open share the start time; only the flight's own arming and a
+-- disarm on the bench before it are not marked.
+do
+    local result = cycles(570000, 2000, function(t)
+        return t >= 600 and t < 700 or t >= 1000 and t < 2000 and not (t >= 1100 and t < 1200)
+    end, function(t)
+        return t >= 950 and t < 1300
+    end)
+    equal(table.concat(result.marks[80], " "), "-1 1", "a cycle in a pause at the flight's start")
 end
 
 -- Disarm and arm cycles inside one flight, kept open as Require receiver
