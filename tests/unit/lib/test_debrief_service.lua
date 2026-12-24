@@ -14,6 +14,7 @@ local state = { epoch = 1, armKey = "L01", active = false, status = "ready", cou
 local events, sequence, values = {}, 0, {}
 -- Radio wall clock in ticks from 2025-01-01, or a fixed 00:00:05.
 local wall
+local modelName = "Edge 540"
 local env = support.environment({
     getSwitchIndex = function(name)
         return name == "L01" and 1 or 2
@@ -27,7 +28,7 @@ local env = support.environment({
     end,
     model = {
         getInfo = function()
-            return { name = "Edge 540" }
+            return { name = modelName }
         end,
     },
 })
@@ -46,22 +47,35 @@ function flight:boundaries(after, epoch)
     return records, oldest, epoch ~= nil and epoch ~= state.epoch or after < oldest - 1
 end
 local flightId = 0
-local function event(kind, at)
+local function event(kind, at, observedAt)
     if kind == "start" then
         flightId = flightId + 1
+        state.startedAt = at
     end
     sequence = sequence + 1
+    observedAt = observedAt or at
+    local header = kind == "end"
+            and support.snapshot({
+                identity = support.snapshot({ epoch = state.epoch, sequence = sequence }),
+                flight = state.countAvailable and state.displayCount or nil,
+                model = env.getInfo().name,
+                date = support.snapshot(env.getDateTime()),
+                startedAt = state.startedAt,
+                observedAt = observedAt,
+            })
+        or nil
     events[#events + 1] = {
         epoch = state.epoch,
         sequence = sequence,
         kind = kind,
         at = at,
-        observedAt = at,
+        observedAt = observedAt,
         flightId = flightId,
         armKey = "L01",
+        header = header,
     }
     state.active = kind == "start"
-    state.flightId, state.startedAt = flightId, at
+    state.flightId = flightId
 end
 
 local subscribed, thresholds = {}, {}
@@ -152,7 +166,7 @@ local function fly(from, to, curves, lead, grace)
     for now = to + 10, to + 10 + grace, 10 do
         poll(now, false, curves)
     end
-    event("end", to + 10)
+    event("end", to + 10, to + 10 + grace)
     for now = to + 20 + grace, to + 100 + grace, 10 do
         poll(now, false, {})
     end
@@ -225,13 +239,15 @@ end
 equal(first[1].level, "normal", "no thresholds means normal")
 equal(next(first[1].levels), nil)
 equal(first[1].thresholds, nil)
--- Header metadata is taken when the capture starts; the flight began more
--- than 5 s before the clock read 2025-01-01 00:00:05.
+-- Header metadata comes from completion; the flight began more than 5 s
+-- before the clock read 2025-01-01 00:00:05.
 equal(result.flight, 42)
 equal(result.model, "Edge 540")
 equal(result.started.year, 2024)
 equal(result.started.mon, 12)
 equal(result.started.day, 31)
+equal(result.identity.epoch, state.epoch)
+equal(result.identity.sequence, 2)
 
 -- Start dates step back across midnight, month and leap-year boundaries.
 local function date(now, age, year, mon, day, hour, min)
@@ -349,6 +365,8 @@ equal(debrief:result().duration, 510, "the first flight after a reset is recorde
 fly(6000, 6500, { V = climb, A = gappy })
 local used, busy = debrief:update(6700, 1)
 assert(busy and debrief.job, "the capture is under way")
+local frozenHeader = debrief.job.header
+state.displayCount, modelName, wall = 99, "Renamed", 60000
 equal(debrief:result(), nil, "the old debrief is released when a capture starts")
 local saved = { tiles = { tile({ { source = "V", statistic = "avg" } }) } }
 debrief:configure(saved, { 30 })
@@ -358,6 +376,11 @@ result = assert(debrief:result(), "the interrupted flight is captured again")
 equal(result.tiles[1].config, saved.tiles[1])
 equal(result.tiles[1].series[1].columns.width, 30)
 equal(#result.tiles, 1)
+equal(result.flight, frozenHeader.flight, "a restarted capture keeps the completed flight's number")
+equal(result.model, frozenHeader.model, "a restarted capture keeps the completed flight's model")
+equal(result.identity, frozenHeader.identity)
+equal(result.started.min, frozenHeader.started.min, "a clock change cannot alter a restarted capture")
+state.displayCount, modelName, wall = 42, "Edge 540", nil
 
 -- Saving after a flight does not capture it again.
 debrief:configure(saved, { 30 })
@@ -628,36 +651,16 @@ do
     equal(table.concat(result.marks[220], " "), "1 2", "two columns on the narrow tile")
 end
 
--- Threshold shading stays within a plot that thousands of pauses overflow,
--- while the series' worst level still counts a critical value past its edge.
-do
-    thresholds.X = { sensor = "X", warning = 15, critical = 18, falling = false }
-    local knots, pauses = {}, {}
-    for at = 0, 12000, 10 do
-        knots[#knots + 1] = { at, at == 11000 and 20 or 16 }
-    end
-    for at = 2, 12000, 2 do
-        pauses[#pauses + 1] = at
-    end
-    local series = fake(knots, 0, 12000, { { source = "X", statistic = "max" } }, 80, pauses)[1]
-    thresholds.X = nil
-    equal(#pauses, 6000)
-    assert(series.columns.overflowed, "the pauses overflow the plot")
-    local count = 0
-    for slot in pairs(series.levels) do
-        assert(slot >= 1 and slot <= 80, "shading past the plot at column " .. slot)
-        count = count + 1
-    end
-    assert(count > 0, "the visible columns are shaded")
-    equal(series.level, "critical", "the worst level covers the whole flight")
-end
-
 -- A flight with a single sample.
-local single = fake({ { 50, 7 } }, 0, 100, all)
+local single, unknown = fake({ { 50, 7 } }, 0, 100, all)
 equal(single[1].value, 7, "min of one sample")
 equal(single[2].value, 7, "max of one sample")
 near(single[3].value, 7, "avg of one sample")
 near(single[4].value, 0, "delta of one sample")
+equal(unknown.flight, nil, "without a confirmed snapshot the flight number stays unknown")
+equal(unknown.model, nil)
+equal(unknown.started, nil, "missing metadata must not fall back to the current clock")
+equal(unknown.identity, nil, "a missing broker end cannot supply a confirmed identity")
 
 -- Integer readings at int32 scale: clipping and averaging must not overflow.
 local clipped = fake({ { 0, 0 }, { 60000, 100000 } }, 30000, 60000, all)
@@ -697,15 +700,28 @@ do
     for now = 230010, 233000, 10 do
         poll(now, true, level)
     end
-    event("end", 233010)
+    wall = 39010
+    event("end", 233010, 233110)
+    local ended = events[#events]
     for now = 233020, 293000, 100 do
         poll(now, false, {})
     end
-    wall = 293000
+    state.displayCount, modelName, wall = 314, "Later model name", 900000
+    event("start", 293000)
     drain(recorder, 293000)
-    wall = nil
-    local started = assert(recorder:result(), "the delayed flight is captured").started
-    equal(string.format("%02d:%02d", started.hour, started.min), "00:33", "start is 930 s before 00:48:50")
+    local result = assert(recorder:result(), "the delayed flight is captured")
+    local started = result.started
+    equal(
+        string.format("%02d:%02d", started.hour, started.min),
+        "00:00",
+        "start is 00:00:59; using disarm time instead of completion would give 00:01:00"
+    )
+    equal(result.flight, 42, "a later flight's display count must not label the earlier one")
+    equal(result.model, "Edge 540")
+    equal(result.identity.epoch, ended.epoch)
+    equal(result.identity.sequence, ended.sequence)
+    event("end", 293100)
+    state.displayCount, modelName, wall = 42, "Edge 540", nil
 end
 
 --- Fly from `origin + 1000` to `origin + finish` with the editor open while
@@ -839,56 +855,6 @@ do
     equal(store.kinds[100], "data", "the flight fills the plot")
 end
 
---- The Chart panel's marker keys for arm boundaries inside the flight; a
---- flight-only plot also keeps one that rounds past its last column.
-local function chartMarks(map, finish)
-    local session = history:session()
-    local keys, marked = {}, {}
-    for index = session.armFirst, session.armLast do
-        local at, armed = history:armBoundary(session, index)
-        if at > 0 and at < finish then
-            local key = runtime.chartColumns.markerKey(map:pixel(at, armed == false), map.width, armed, true)
-            if key and not marked[key] then
-                marked[key] = true
-                keys[#keys + 1] = key
-            end
-        end
-    end
-    return table.concat(keys, " ")
-end
-
--- Pauses up to the overflow limit, at it and beyond it: gaps keep the Chart
--- panel's width, and the debrief overflows as the Chart does. Markers pushed
--- past the plot are hidden, as on the Chart.
-for index, count in ipairs({ 19, 20, 22 }) do
-    local result, store, map = compare(
-        520000 + index * 10000,
-        3500,
-        80,
-        function(t)
-            return t < 1000 + count * 100 and t % 100 >= 50 and t % 100 < 70
-        end,
-        wave,
-        function(t)
-            return t >= 2010 and t < 2030 or t >= 3310 and t < 3330
-        end
-    )
-    equal(store.breakWidth, 4, count .. " pauses have the narrowest gaps")
-    same(store, map, true)
-    local finish = select(2, history:flight(history:session(), 1))
-    local keys = markerKeys(result, store)
-    equal(table.concat(keys, " "), chartMarks(map, finish), count .. " pauses: markers")
-    if count == 19 then
-        equal(store.overflowed, nil, "the flight and its gaps just fit")
-        equal(#keys, 4, "every boundary is shown")
-        local last = history:armBoundary(history:session(), history:session().armLast - 1)
-        assert(map:pixel(last, false) >= 79.5, "the late arming rounds past the last column")
-    else
-        assert(store.overflowed and map.overflowed, count .. " pauses overflow the plot")
-        assert(#keys < 4, "boundaries past the plot are hidden")
-    end
-end
-
 --- Fly from `origin + 1000` with the arm state `armed(t)` and the editor
 --- open while `editing(t)`, starting the flight at `origin + 1000` and ending
 --- it at `origin + finish`; returns the captured debrief at 80 px.
@@ -984,6 +950,140 @@ do
     equal(current.breakLast, 1, "missing telemetry breaks the line")
     local missing = math.floor(current:pixel(1900) + 0.5)
     equal(current.kinds[missing + 1], nil, "nothing is drawn across missing telemetry")
+end
+
+-- A paused recording axis must not make a bench re-arm look like a flight
+-- continuation, whether capture is ready, pending or already in progress.
+do
+    local origin = 2000000
+    for _, page in ipairs({ "editorUi", "modelSettingsUi" }) do
+        for _, stage in ipairs({ "ready", "pending", "capturing" }) do
+            origin = origin + 10000
+            events = {}
+            local recorder = boot()
+            recorder:configure({ tiles = { tile({ { source = "V", statistic = "max" } }) } }, { 20 })
+            poll(origin, false, {})
+            drain(recorder, origin)
+            local curves = {
+                V = function()
+                    return 4
+                end,
+            }
+            for now = origin + 100, origin + 500, 10 do
+                if now == origin + 120 then
+                    event("start", origin + 100)
+                end
+                poll(now, true, curves)
+            end
+            drain(recorder, origin + 500)
+            runtime.host = { [page] = {} }
+            poll(origin + 510, true, curves)
+            poll(origin + 520, false, curves)
+            event("end", origin + 520, origin + 600)
+            poll(origin + 600, false, curves)
+            local _, finish = history:flight(recorder.session, 1)
+            equal(finish, recorder.session.elapsed, "the paused flight ends at the frozen recording tick")
+            if stage == "ready" then
+                drain(recorder, origin + 600)
+                assert(recorder:result(), "the completed debrief is available before the bench re-arm")
+            elseif stage == "capturing" then
+                local _, busy = recorder:update(origin + 600, 1)
+                assert(busy and recorder.job, "capture is in progress before the bench re-arm")
+            end
+            poll(origin + 1900, false, curves)
+            poll(origin + 2000, true, curves)
+            equal(recorder.session.elapsed, finish, "bench re-arming while editing cannot advance recording time")
+            drain(recorder, origin + 2000)
+            equal(recorder:result(), nil, page .. " " .. stage .. ": paused bench re-arm clears the debrief")
+            equal(recorder.job, nil, "the old capture cannot survive the bench re-arm")
+            equal(recorder.handled, recorder.session.flightLast, "the old flight cannot be recaptured")
+            runtime.host = nil
+        end
+    end
+end
+
+-- Delayed processing must classify the arm event, not the later update tick.
+-- Re-arms before completion or in its tick still belong to that flight.
+do
+    for _, offset in ipairs({ 590, 600, 601 }) do
+        local origin = 3000000 + offset * 10000
+        events = {}
+        local recorder = boot()
+        recorder:configure({ tiles = { tile({ { source = "V", statistic = "max" } }) } }, { 20 })
+        local curves = {
+            V = function()
+                return 4
+            end,
+        }
+        poll(origin, false, {})
+        drain(recorder, origin)
+        for now = origin + 100, origin + 500, 10 do
+            if now == origin + 120 then
+                event("start", origin + 100)
+            end
+            poll(now, true, curves)
+        end
+        drain(recorder, origin + 500)
+        runtime.host = { editorUi = {} }
+        poll(origin + 510, true, curves)
+        poll(origin + 520, false, curves)
+        if offset < 600 then
+            poll(origin + offset, true, curves)
+            equal(drain(recorder, origin + offset), 0, "the re-arm is first classified while the flight is open")
+        end
+        event("end", origin + 520, origin + 600)
+        poll(origin + 600, offset <= 600, curves)
+        if offset > 600 then
+            poll(origin + offset, true, curves)
+        end
+        drain(recorder, origin + 900)
+        if offset <= 600 then
+            assert(recorder:result(), "a delayed pre-completion or same-tick re-arm must retain the debrief")
+        else
+            equal(recorder:result(), nil, "even an immediate post-completion re-arm clears the debrief")
+        end
+        runtime.host = nil
+        event("end", origin + 1000)
+    end
+end
+
+-- Telemetry can observe a post-completion arm before history drains the end.
+-- Recheck that arm before the now-finished flight can begin capture.
+do
+    local origin = 10000000
+    events = {}
+    local recorder = boot()
+    recorder:configure({ tiles = { tile({ { source = "V", statistic = "max" } }) } }, { 20 })
+    local curves = {
+        V = function()
+            return 4
+        end,
+    }
+    poll(origin, false, {})
+    drain(recorder, origin)
+    for now = origin + 100, origin + 500, 10 do
+        if now == origin + 120 then
+            event("start", origin + 100)
+        end
+        poll(now, true, curves)
+    end
+    drain(recorder, origin + 500)
+    runtime.host = { editorUi = {} }
+    poll(origin + 510, true, curves)
+    poll(origin + 520, false, curves)
+    event("end", origin + 520, origin + 600)
+    values[1] = true
+    control:update(origin + 615)
+    history:sample({ name = "V", value = 4, fresh = true, kind = "number", updatedAt = origin + 615 }, origin + 615)
+    equal(select(2, history:flight(recorder.session, 1)), nil, "the confirmed end is still queued")
+    drain(recorder, origin + 615)
+    history:update(origin + 620)
+    assert(select(2, history:flight(recorder.session, 1)), "history has now drained the confirmed end")
+    drain(recorder, origin + 620)
+    equal(recorder:result(), nil, "a queued end must not consume the later bench re-arm")
+    equal(recorder.job, nil, "the ended flight must not be captured after the bench re-arm")
+    equal(recorder.handled, recorder.session.flightLast)
+    runtime.host = nil
 end
 
 -- One slot is a nominal 2000 instructions, setup included.

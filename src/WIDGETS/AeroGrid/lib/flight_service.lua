@@ -423,6 +423,34 @@ function broker:converted()
     return result
 end
 
+--- Freeze header inputs at completion, before a dashboard can defer capture.
+--- The scheduled count refresh may run after detection in this callback.
+local function endHeader(self, observedAt)
+    self:publishCount()
+    local env, snapshot = self.env, self.support.snapshot
+    local info = env.getInfo and env.getInfo()
+    local date = env.getDateTime and env.getDateTime()
+    local clock
+    if type(date) == "table" then
+        clock = snapshot({
+            year = date.year,
+            mon = date.mon,
+            day = date.day,
+            hour = date.hour,
+            min = date.min,
+            sec = date.sec,
+        })
+    end
+    return snapshot({
+        identity = snapshot({ epoch = self.epoch, sequence = self.sequence }),
+        flight = self.state.countAvailable and self.state.displayCount or nil,
+        model = type(info) == "table" and info.name or nil,
+        date = clock,
+        startedAt = self.session.startedAt,
+        observedAt = observedAt,
+    })
+end
+
 function broker:boundary(kind, at, observedAt)
     self.sequence = self.sequence + 1
     local record = self.support.snapshot({
@@ -435,6 +463,7 @@ function broker:boundary(kind, at, observedAt)
         at = at,
         observedAt = observedAt,
         reason = self.session.reason or "standard",
+        header = kind == "end" and endHeader(self, observedAt) or nil,
     })
     self.events[#self.events + 1] = record
     if #self.events > 64 then

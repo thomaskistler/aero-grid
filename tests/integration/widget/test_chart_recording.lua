@@ -86,7 +86,24 @@ local context
 -- counted 100 at a time.
 local worst, counted, recording, worstRecording = 0, 0, 0, 0
 local capture, worstCapture = 0, 0
+local measuredDebrief
+local function measure(service, name, add)
+    local original = service[name]
+    service[name] = function(...)
+        local before = counted
+        local a, b, c = original(...)
+        add(counted - before)
+        return a, b, c
+    end
+end
 local function runCallback(fn, ...)
+    local debrief = context and context.serviceRuntime and context.serviceRuntime.byId.debrief
+    if debrief and debrief ~= measuredDebrief then
+        measuredDebrief = debrief
+        measure(debrief, "update", function(spent)
+            capture = capture + spent
+        end)
+    end
     fixture.lvglMock.setPropertyValidation(false)
     fixture.lvglMock.setCallCounting(false)
     fixture.lcdMock.setTextMeasurement(false)
@@ -141,23 +158,9 @@ assert(prepared, "all chart frames must be initialized before recording starts")
 worst = 0
 collectgarbage("collect")
 local startHeap = collectgarbage("count")
-local function measure(service, name, add)
-    local original = service[name]
-    service[name] = function(...)
-        local before = counted
-        local a, b, c = original(...)
-        add(counted - before)
-        return a, b, c
-    end
-end
 for _, name in ipairs({ "sample", "update" }) do
     measure(context.serviceRuntime.byId.history, name, function(spent)
         recording = recording + spent
-    end)
-end
-if context.serviceRuntime.byId.debrief then
-    measure(context.serviceRuntime.byId.debrief, "update", function(spent)
-        capture = capture + spent
     end)
 end
 if independent then
@@ -436,8 +439,12 @@ if withFlights then
     )
     -- Recording and capture are only part of a callback.
     local share = fixture.firmware.INSTRUCTION_BUDGET // 2
+    if derived then
+        assert(worstCapture > 0, "derived debrief capture must be measured after deferred initialization")
+    end
     assert(worstRecording < share, "recording took " .. worstRecording .. " instructions in one callback")
     assert(worstCapture < share, "capture took " .. worstCapture .. " instructions in one callback")
+    assert(worst <= fixture.firmware.INSTRUCTION_BUDGET, "callback took " .. worst .. " instructions")
 end
 if withFlights or smartEnabled then
     return
