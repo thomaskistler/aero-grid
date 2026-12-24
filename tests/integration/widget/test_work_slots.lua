@@ -6,6 +6,10 @@ fixture.reset()
 local definition = fixture.module("main.lua")
 local support = fixture.module("lib/services.lua")
 local context = fixture.createLoaded(nil, { Layout = "Empty", Theme = "modern-dark" })
+-- Let the post-load debrief derivation finish so it does not share these turns.
+fixture.pumpUntil(context, function(host)
+    return not host.debriefDerivePending
+end, 200, 5)
 fixture.pump(context, 6)
 fixture.isolateWork(context)
 context.panels = {}
@@ -67,9 +71,9 @@ fixture.tick(10)
 definition.refresh(context)
 assert(calls[2].id == "service" and calls[2].slots == 1)
 assert(calls[3].id == "first" and calls[3].slots == 1)
-assert(calls[4].id == "chart" and calls[4].slots == 30)
+assert(calls[4].id == "chart" and calls[4].slots == 29)
 assert(calls[5].id == "last" and calls[5].slots == 1, "unused variable slots must remain available")
-assert(calls[6].id == "telemetry" and calls[6].slots == 27)
+assert(calls[6].id == "telemetry" and calls[6].slots == 24)
 assert(context.remainingSlots == 0)
 
 -- A task that cannot fit keeps its due time, so it runs ahead of later work.
@@ -132,12 +136,12 @@ local partial = {
     end,
 }
 support.register(context.serviceRuntime, partial, 0)
-context.panels = { panel("partial-panel", 16, 1), panel("after", 30) }
+context.panels = { panel("partial-panel", 16, 1), panel("after", 29) }
 fixture.requeue(context)
 calls = {}
 fixture.tick(10)
 definition.refresh(context)
-assert(#calls == 3 and calls[1].slots == 32 and calls[2].slots == 16 and calls[3].slots == 30)
+assert(#calls == 3 and calls[1].slots == 32 and calls[2].slots == 16 and calls[3].slots == 29)
 assert(context.remainingSlots == 0, "unused fixed reservations must be available to later work")
 
 local continuationTurns = 0
@@ -150,7 +154,7 @@ context.panels = { panel("companion") }
 fixture.requeue(context)
 fixture.tick(10)
 definition.refresh(context)
-assert(continuationTurns == 31 and partial.due > getTime())
+assert(continuationTurns == 18 and partial.due > getTime())
 fixture.tick(1)
 definition.refresh(context)
 assert(continuationTurns == 33, "pending service work must resume despite its future deadline")
@@ -258,7 +262,8 @@ fixture.requeue(context)
 fixture.tick(100)
 before = counters()
 definition.refresh(context)
-assert(stats.used - before.used == 3 and stats.available - before.available == 32 and stats.denied == before.denied)
+-- Three slots of work plus one whole slot of turn overhead.
+assert(stats.used - before.used == 4 and stats.available - before.available == 32 and stats.denied == before.denied)
 context.panels = {}
 fixture.tick(100)
 -- Keep an inactive service in the registry so the normal dispatch path runs.

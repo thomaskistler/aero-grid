@@ -240,6 +240,33 @@ local function testDebriefSection()
     assert(#layout.validateDebrief(bare) == 0 and bare.debrief == nil, "no section means no debrief")
 end
 
+local function testGridDimensions()
+    for _, size in ipairs({ 4, 6, 8 }) do
+        local document = {
+            version = layout.VERSION,
+            grid = { columns = size, rows = size },
+            panels = {
+                { id = "edge", type = "metric", col = size - 1, row = size - 1, colSpan = 1, rowSpan = 1 },
+                { id = "outside", type = "metric", col = size, row = 0, colSpan = 1, rowSpan = 1 },
+            },
+        }
+        local validated, errors = layout.validate(document, grid)
+        assert(validated and #validated.panels == 1 and validated.panels[1].id == "edge")
+        assert(#errors == 1 and string.find(errors[1], "exceeds grid columns", 1, true))
+    end
+    for _, dimensions in ipairs({
+        { columns = 5, rows = 5 },
+        { columns = 4, rows = 6 },
+        { columns = 8, rows = 6 },
+        { columns = 0, rows = 0 },
+        { columns = 6 },
+        { columns = "6", rows = "6" },
+    }) do
+        local validated, errors = layout.validateHeader({ version = layout.VERSION, grid = dimensions })
+        assert(not validated and #errors == 1)
+    end
+end
+
 local function run()
     local panel = {
         type = "flight-counter",
@@ -258,6 +285,28 @@ local function run()
     testUnsupportedFutureVersion()
     testNavigationMigration()
     testDebriefSection()
+    testGridDimensions()
 end
 
 run()
+
+do
+    -- Touch hit tests use cell math; it must match pixel rectangles exactly, gutters included.
+    local zone = { w = 101, h = 67 }
+    local items = {
+        { col = 0, row = 0, colSpan = 1, rowSpan = 1 },
+        { col = 1, row = 2, colSpan = 3, rowSpan = 2 },
+        { col = 4, row = 0, colSpan = 2, rowSpan = 4 },
+    }
+    for y = -1, zone.h do
+        for x = -1, zone.w do
+            local col, row, colGap, rowGap = grid.cellAt(zone, x, y, 6, 4, 4)
+            for _, item in ipairs(items) do
+                local rect = assert(grid.rect(zone, item, 6, 4, 4))
+                local inside = x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h
+                local covered = col ~= nil and grid.covers(item, col, row, colGap, rowGap)
+                assert(inside == covered, string.format("(%d, %d) disagrees for col %d", x, y, item.col))
+            end
+        end
+    end
+end

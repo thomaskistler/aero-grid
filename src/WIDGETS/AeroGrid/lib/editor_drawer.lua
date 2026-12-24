@@ -649,6 +649,38 @@ function drawer.advance(context, state)
         )
     elseif command.action == "group" then
         drawer.open(context, state, "configure", nil, nil, nil, command.drawerGroup)
+    elseif command.action == "grid" then
+        closeDialog(state)
+        state.mode = "menu"
+        local generation = state.drawerGeneration
+        local sizes, values = state.session.grid.sizes(), {}
+        for index, size in ipairs(sizes) do
+            values[index] = size .. " x " .. size
+        end
+        lvgl.menu({
+            title = "Grid size",
+            values = values,
+            get = function()
+                for index, size in ipairs(sizes) do
+                    if size == state.session.draft.grid.columns then
+                        return index
+                    end
+                end
+                return 1
+            end,
+            set = deferredSetter(context, state, generation, function(index)
+                state.drawerPending = { action = "grid-size", size = sizes[index] }
+            end),
+        })
+    elseif command.action == "grid-size" then
+        local previous = state.session.draft.grid.columns
+        ok, err = editor.setGridSize(state.session, command.size)
+        if ok and previous ~= command.size then
+            drawer.close(state)
+            state.resetGrid, state.buildStage = true, 1
+        elseif not ok then
+            lvgl.message({ title = "Cannot change grid size", message = err })
+        end
     elseif command.action == "item" then
         drawer.itemMenu(context, state, command.label, command.index, command.count, command.removable, {
             action = "entry",

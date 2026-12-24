@@ -22,6 +22,8 @@ CATEGORIES = (
     ("AG System", ("Diagnostics", "services", "services2", "review-state",
                    "states", "Palette", "Empty")),
     ("AG Debrief", ("debrief",)),
+    ("AG Grid 6x6", ("Grid6",)),
+    ("AG Grid 8x8", ("Grid8",)),
 )
 DEBRIEF_SENSORS = (
     ("VCel", 0xAE01, 1, 2),

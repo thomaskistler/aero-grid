@@ -6,6 +6,10 @@ fixture.reset()
 local definition = fixture.module("main.lua")
 local support = fixture.module("lib/services.lua")
 local context = fixture.createLoaded(nil, { Layout = "Empty", Theme = "modern-dark" })
+-- Let the post-load debrief derivation finish so it does not share these turns.
+fixture.pumpUntil(context, function(host)
+    return not host.debriefDerivePending
+end, 200, 5)
 fixture.pump(context, 6)
 fixture.isolateWork(context)
 
@@ -126,4 +130,5 @@ local scalarEntry = entry({
     end,
 }, 17)
 run({ scalarEntry })
-assert(scalarRefreshes == 32 and not scalarEntry.failed, "non-table panel state remains supported")
+-- Each one-slot turn also pays 0.75 slot of turn overhead.
+assert(scalarRefreshes == 17 and not scalarEntry.failed, "non-table panel state remains supported")

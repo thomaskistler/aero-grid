@@ -336,7 +336,10 @@ for catalogIndex, item in ipairs(editor.CATALOG) do
     end
     menu.set(assert(saveIndex, "Save missing"))
     untilReady(function()
-        return not context.editorUi and not context.stage and not context.reloadState
+        return not context.editorUi
+            and not context.stage
+            and not context.reloadState
+            and not context.debriefDerivePending
     end, "save/apply did not finish")
     same(loaded(), expected)
     running()
@@ -347,6 +350,9 @@ for catalogIndex, item in ipairs(editor.CATALOG) do
 
     firstObject = #fixture.lvglMock.objects + 1
     context = fixture.createLoaded(nil, { Layout = name, Theme = "modern-dark" }, path)
+    fixture.pumpUntil(context, function(host)
+        return not host.debriefDerivePending
+    end, 200, 5)
     same(loaded(), expected)
     running()
     if panelType == "metric" or panelType == "chart" then

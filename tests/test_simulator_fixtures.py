@@ -16,7 +16,7 @@ REGISTRY = (
     "review-navigation", "review-state", "review-trim-panel",
     "review-tx-battery", "services", "services2", "sim", "sim2", "states",
     "review-flight-counter", "Palette", "review-output", "review-chart",
-    "debrief",
+    "debrief", "Grid6", "Grid8",
 )
 EXPECTED = (
     ("AG Overview", ("Default", "sim", "sim2")),
@@ -29,6 +29,8 @@ EXPECTED = (
     ("AG System", ("Diagnostics", "services", "services2", "review-state",
                    "states", "Palette", "Empty")),
     ("AG Debrief", ("debrief",)),
+    ("AG Grid 6x6", ("Grid6",)),
+    ("AG Grid 8x8", ("Grid8",)),
 )
 
 

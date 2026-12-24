@@ -13,8 +13,61 @@ ROOT = Path(__file__).resolve().parents[1]
 SIZES = {"320x240": 36, "480x272": 45, "800x480": 62}
 
 
-def asset_name(size, light=False):
-    return f"aerogrid-mark-{'light-' if light else ''}{size}.png"
+def asset_name(size, light=False, editing=False):
+    return f"aerogrid-mark-{'edit-' if editing else ''}{'light-' if light else ''}{size}.png"
+
+
+def gear_svg():
+    """The editor's cog path, cropped to its own bounds."""
+    source = (ROOT / "src/WIDGETS/AeroGrid/assets/editor-configure.svg").read_text()
+    path = re.search(r'<path [^>]*d="([^"]+)"', source)[1]
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="2 2 20 20">'
+            f'<path fill-rule="evenodd" clip-rule="evenodd" fill="#000000" d="{path}"/></svg>')
+
+
+def with_gear(artwork, gear):
+    """Put the gear in the free bottom-right corner, inset from the edges and clear of the mark."""
+    size, side = len(artwork), len(gear)
+    left = top = size - side - round(size * 0.06)
+    gap = max(1, size // 30)
+    rows = [list(row) for row in artwork]
+    for y in range(size):
+        for x in range(size):
+            near = any(
+                0 <= y - top + dy < side and 0 <= x - left + dx < side
+                and gear[y - top + dy][x - left + dx][3] > 0
+                for dy in range(-gap, gap + 1) for dx in range(-gap, gap + 1))
+            if near:
+                rows[y][x] = (*rows[y][x][:3], 0)
+    for y in range(side):
+        for x in range(side):
+            alpha = gear[y][x][3]
+            if alpha:
+                rows[top + y][left + x] = (*rows[top + y][left + x][:3], alpha)
+    drop_specks(rows, size * size // 100)
+    return rows
+
+
+def drop_specks(rows, smallest):
+    """Clear fragments the gear's cut-out leaves behind."""
+    height, width, seen = len(rows), len(rows[0]), set()
+    for y in range(height):
+        for x in range(width):
+            if (y, x) in seen or not rows[y][x][3]:
+                continue
+            seen.add((y, x))
+            part, pending = [], [(y, x)]
+            while pending:
+                cy, cx = pending.pop()
+                part.append((cy, cx))
+                for ny in range(cy - 1, cy + 2):
+                    for nx in range(cx - 1, cx + 2):
+                        if 0 <= ny < height and 0 <= nx < width and (ny, nx) not in seen and rows[ny][nx][3]:
+                            seen.add((ny, nx))
+                            pending.append((ny, nx))
+            if len(part) < smallest:
+                for cy, cx in part:
+                    rows[cy][cx] = (*rows[cy][cx][:3], 0)
 
 
 def emblem_color(light=False):
@@ -78,6 +131,8 @@ def generate():
     output.mkdir(parents=True, exist_ok=True)
     assets = ROOT / "src/WIDGETS/AeroGrid/assets"
     colors = {light: emblem_color(light) for light in (False, True)}
+    gear_source = output / "gear.svg"
+    gear_source.write_text(gear_svg())
     for size in SIZES.values():
         rendered = output / f"mark-{size}.png"
         subprocess.run(["sips", "-s", "format", "png", "-z", str(size), str(size),
@@ -86,9 +141,17 @@ def generate():
         artwork = read_png(rendered)
         if len(artwork[0][0]) != 4:
             raise ValueError(f"Menu emblem must have transparent RGBA pixels: {rendered}")
+        side = round(size * 0.42)
+        gear_png = output / f"gear-{side}.png"
+        subprocess.run(["sips", "-s", "format", "png", "-z", str(side), str(side),
+                        str(gear_source), "--out", str(gear_png)], check=True,
+                       stdout=subprocess.DEVNULL)
+        editing = with_gear(artwork, read_png(gear_png))
         for light, color in colors.items():
             write_png(assets / asset_name(size, light),
                       [[(*color, pixel[3]) for pixel in row] for row in artwork])
+            write_png(assets / asset_name(size, light, True),
+                      [[(*color, pixel[3]) for pixel in row] for row in editing])
 
 
 if __name__ == "__main__":

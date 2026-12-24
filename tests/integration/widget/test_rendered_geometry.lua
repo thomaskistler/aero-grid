@@ -134,7 +134,8 @@ panels:
 
     resetRadio()
     local zone = fullScreenZone()
-    zone.w, zone.h = 380, 188
+    -- Narrow enough to drop the heading; a wider short panel stacks it instead.
+    zone.w, zone.h = 170, 188
     local context = createLoaded(zone, DEFAULT_OPTIONS, widgetPath)
     pump(context, 40)
     assertEqual(#context.errors, 0, table.concat(context.errors, "\n"))
@@ -147,7 +148,7 @@ panels:
     -- **The premises, asserted rather than assumed.** If any stopped holding,
     -- the panel below would be an ordinary shared one and the branch this test
     -- exists for would go unvisited while every assertion passed.
-    assertEqual(bounds.w, 92, "the cell is not the size this test was measured" .. " against")
+    assertEqual(bounds.w, 40, "the cell is not the size this test was measured" .. " against")
     assertEqual(bounds.h, 44, "the cell is not the size this test was measured" .. " against")
     assert(area.frame.labelHidden, "this panel is wide enough for a heading, so it is not alone")
     assertEqual(instance.label.hidden, true, "a heading the frame dropped was drawn anyway")
@@ -165,13 +166,13 @@ panels:
             .. math.floor(bounds.h / 2)
     )
 
-    -- And it buys a size, which is what makes the branch observable rather
-    -- than merely taken: 24 px holds MIDSIZE at 23 px of ink, a half of 44 is
-    -- 22 and holds SMLSIZE at 13.
+    -- And the budget is worth a size, which is what makes the branch observable
+    -- rather than merely taken: 24 px holds MIDSIZE at 23 px of ink, a half of
+    -- 44 is 22 and holds SMLSIZE at 13. This panel is too narrow to spend it.
     assertEqual(
-        edgetx.fontName(area.value),
+        edgetx.fontName(theme.bandFont(area.ladder.room)),
         "MIDSIZE",
-        "the whole-panel budget bought no size, so it is indistinguishable from" .. " the half"
+        "the whole-panel budget is worth no size, so it is indistinguishable from" .. " the half"
     )
     assertEqual(
         edgetx.fontName(theme.bandFont(math.floor(bounds.h / 2))),
@@ -753,33 +754,7 @@ panels:
     -- The cell heights that would do that are one pixel away from the ones the
     -- grid actually produces, so this is measured rather than reasoned about.
     local sweepPath = makeWidget("appmode-sweep")
-    --- What each panel needs to draw something real during the sweep.
-    local SWEEP_CONFIG = {
-        ["state"] = {
-            "      entries:",
-            "        - label: MODE",
-            "          states:",
-            "            - switch: SA^",
-            "              text: LOW",
-            "            - switch: SA-",
-            "              text: MID",
-            "            - switch: SAv",
-            "              text: HIGH",
-        },
-        ["metric"] = { "      metrics:", "        - source: RxBt", "          label: Probe" },
-        ["flight-timer"] = { "      label: Probe", "      timer: 0" },
-        ["flight-mode"] = { "      label: Probe" },
-        ["flight-counter"] = { "      label: FLT" },
-        ["tx-battery"] = { "      label: Probe" },
-        ["trim-panel"] = { "      label: Probe", "      trim1: trim-ail" },
-        ["model-identity"] = { "      label: Probe" },
-        ["rx-battery"] = { "      label: Probe", "      source: Cels" },
-        ["link-status"] = { "      label: Probe", "      rssiSource: RSSI", "      qualitySource: RQly" },
-        ["navigation"] = { "      label: Probe", "      source: GPS" },
-        ["heartbeat"] = { "      label: Probe" },
-        ["placeholder"] = { "      label: Probe" },
-        ["theme-showcase"] = {},
-    }
+    local SWEEP_CONFIG = assert(loadfile(root .. "/tests/support/sweep_configs.lua"))()
 
     -- Read from both panel directories rather than listed here. A hand-kept
     -- list cannot drift out of step with itself, which is why the guard below
@@ -878,6 +853,30 @@ panels:
     lvglMock.setAppMode(false)
 end
 
+local function testDenseGridPanelsKeepTheirHeadings()
+    local source = assert(hostIo.open(developmentLayoutsPath .. "Grid8.yaml", "r"))
+    local widget = makeWidget("dense-headings", source:read("a"))
+    source:close()
+    resetRadio()
+    local context = createLoaded(fullScreenZone(), DEFAULT_OPTIONS, widget)
+    pump(context, 60)
+    assertEqual(#context.errors, 0, table.concat(context.errors, "\n"))
+    local checked = 0
+    for _, entry in ipairs(context.panels) do
+        local label = entry.instance.label
+        if entry.placement.rowSpan == 1 and label then
+            checked = checked + 1
+            assertEqual(label.hidden, false, entry.placement.id .. ": a one-row panel dropped its heading")
+            assert(
+                tostring(label.properties.text or "") ~= "",
+                entry.placement.id .. ": a one-row panel drew an empty heading"
+            )
+        end
+    end
+    assert(checked >= 6, "Grid8 no longer has the one-row panels this test checks")
+end
+
 testNothingIsDrawnOverAnythingElse()
+testDenseGridPanelsKeepTheirHeadings()
 testReadingsDoNotDescendOverAnything()
 testNothingReadableUnderTheMenuButton()

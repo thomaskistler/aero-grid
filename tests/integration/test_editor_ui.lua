@@ -57,14 +57,15 @@ local function write(name, contents)
     file:write(contents)
     file:close()
 end
-local function document(count)
-    local lines = { "version: 1", "grid:", "  columns: 4", "  rows: 4", "panels:" }
+local function document(count, size)
+    size = size or 4
+    local lines = { "version: 1", "grid:", "  columns: " .. size, "  rows: " .. size, "panels:" }
     for index = 1, count do
         lines[#lines + 1] = string.format(
             "  - id: m%d\n    type: metric\n    col: %d\n    row: %d\n    colSpan: 1\n    rowSpan: 1\n    config:\n      metrics:\n        - source: Alt\n          label: ALT\n      visual: none",
             index,
-            (index - 1) % 4,
-            math.floor((index - 1) / 4)
+            (index - 1) % size,
+            math.floor((index - 1) / size)
         )
     end
     -- An explicit empty debrief keeps derived tiles, and the recording the
@@ -92,6 +93,8 @@ for _, vertical in ipairs({ true, false }) do
 end
 local definition = widget.module("main.lua")
 local context
+-- A full callback: 32 slots of 500 instructions plus the host's base cost.
+local CALLBACK_LIMIT = 17000
 local worst = 0
 local function refresh(event, touch, draining)
     widget.lvglMock.setPropertyValidation(false)
@@ -110,7 +113,7 @@ local function refresh(event, touch, draining)
     assert(ok, tostring(err))
     worst = math.max(worst, ticks * 200)
     assert(
-        ticks * 200 <= 15200,
+        ticks * 200 <= CALLBACK_LIMIT,
         "editor callback exceeded budget: "
             .. tostring(ticks * 200)
             .. " at line "
@@ -299,7 +302,7 @@ local function itemChoice(key, choice, index)
 end
 local function open(staleSliding)
     local first = context.document.panels[1] or { col = 0, row = 0, colSpan = 1, rowSpan = 1 }
-    local rect = context.grid.rect(context.zone, first, 4, 4, 4)
+    local rect = context.grid.rect(context.zone, first, context.document.grid.columns, context.document.grid.rows, 4)
     refresh(EVT_TOUCH_FIRST, { x = rect.x + 50, y = rect.y + 40 })
     widget.tick(59)
     refresh(staleSliding and EVT_TOUCH_SLIDE or nil, staleSliding and { x = rect.x + 50, y = rect.y + 40 } or nil)
@@ -310,12 +313,12 @@ local function open(staleSliding)
     settle()
     refresh(EVT_TOUCH_BREAK)
 end
-local function load(id, theme)
+local function load(id, theme, zone)
     local savePath = path .. "AEROGRID/layouts/" .. id .. ".yaml"
     os.remove(savePath)
     os.remove(savePath .. ".bak")
     context = widget.createLoaded(
-        { x = 0, y = 0, w = 480, h = 272 },
+        zone or { x = 0, y = 0, w = 480, h = 272 },
         { Layout = id, Theme = theme or "modern-dark" },
         path
     )
@@ -371,16 +374,6 @@ equal(context.editorUi, nil, "leaving fullscreen cancels the pending hold")
 refresh(EVT_TOUCH_BREAK)
 -- A drag can leave EdgeTX's sliding flag set for the next stationary press.
 open(true)
-equal(
-    context.editorUi.controls[1].gearBackground.properties.color,
-    context.theme.color.surfaceRaised,
-    "gear backing uses the light theme raised surface"
-)
-equal(
-    context.editorUi.controls[1].gear.properties.file,
-    path .. "assets/editor-configure-light.png",
-    "light theme uses a contrasting settings icon"
-)
 load("edit-sparse")
 open()
 local entry, instance = context.panels[1], context.panels[1].instance
@@ -388,7 +381,7 @@ local state = context.editorUi
 local input = assert(state.input, "editor needs an input plane above nested graphics")
 equal(input.kind, "box", "input plane is a native touch Window")
 equal(input.parent, state.screen, "input uses dashboard-local coordinates")
-equal(state.screen.children[#state.screen.children], input, "input plane covers gear and add-tile graphics")
+equal(state.screen.children[#state.screen.children], input, "input plane covers panel and add-tile graphics")
 equal(#input.children, 0, "nested graphics cannot change the input coordinate origin")
 equal(input.properties.x, 0, "input starts at dashboard left")
 equal(input.properties.y, 0, "input starts at dashboard top")
@@ -397,15 +390,7 @@ equal(input.properties.h, context.zone.h, "input covers dashboard height")
 equal(input.properties.opacity, 0, "input does not obscure the dashboard")
 equal(input.properties.scrollDir, 0, "input cannot scroll away from its hit targets")
 equal(state.controls[1].left, nil, "no corner remove control")
-equal(state.controls[1].gearBackground.kind, "rectangle", "settings control has a theme-colored backing")
-equal(
-    state.controls[1].gearBackground.properties.color,
-    context.theme.color.surfaceRaised,
-    "gear backing uses the dark theme raised surface"
-)
-equal(state.controls[1].gearBackground.properties.rounded, 12, "gear backing is circular")
-equal(state.controls[1].gear.kind, "image", "settings control uses a rendered icon")
-equal(state.controls[1].gear.properties.file, path .. "assets/editor-configure.png", "settings icon asset")
+equal(state.controls[1].gearBackground, nil, "panels have no settings gear")
 equal(state.addRect.x, state.cells[2].rect.x, "+ appears in first free cell")
 equal(state.addPanel.background.properties.rounded, context.theme.spacing.radius, "+ uses shared panel radius")
 equal(state.addPanel.accent.properties.color, context.theme.color.textMuted, "+ has a theme-gray sidebar")
@@ -465,33 +450,27 @@ local function resizeCorner(left, top, target)
     equal(context.document.panels[1].colSpan, 1, "corner resize preserves committed size")
 end
 resizeCorner(false, false, { col = 0, row = 0, colSpan = 2, rowSpan = 2 })
+-- A drag that starts on the AeroGrid button still resizes the panel under it.
 resizeCorner(true, true, { col = 1, row = 1, colSpan = 1, rowSpan = 1 })
 resizeCorner(true, false, { col = 0, row = 1, colSpan = 2, rowSpan = 2 })
 resizeCorner(false, false, { col = 0, row = 1, colSpan = 2, rowSpan = 1 })
 resizeCorner(true, true, { col = 0, row = 0, colSpan = 2, rowSpan = 2 })
 resizeCorner(false, false, { col = 0, row = 0, colSpan = 1, rowSpan = 1 })
 
--- Gear opens settings; corner controls must not begin dragging.
+-- A tap anywhere on a panel opens its settings; a slide does not.
 local rect = state.controls[1].rect
-equal(state.controls[1].gearBackground.properties.x, rect.x + rect.w - 28, "gear stays at top-right")
-equal(state.controls[1].gear.properties.x, 0, "gear stays at the local origin of its backing")
-equal(state.controls[1].gear.properties.y, 0, "gear stays vertically centered inside its backing")
-equal(state.controls[1].gear.parent, state.controls[1].gearBackground, "gear moves with its backing")
-tap(rect.x + 12, rect.y + 12)
-equal(#context.editorSession.draft.panels, 1, "old top-left X target does not remove panel")
-equal(state.mode, "menu", "top-left panel tap does not configure")
-local gearX, gearY = rect.x + rect.w - 12, rect.y + 12
-refresh(EVT_TOUCH_FIRST, { x = gearX, y = gearY })
-refresh(EVT_TOUCH_SLIDE, { x = gearX - 11, y = gearY })
+local panelX, panelY = rect.x + math.floor(rect.w / 2), rect.y + math.floor(rect.h / 2)
+refresh(EVT_TOUCH_FIRST, { x = panelX, y = panelY })
+refresh(EVT_TOUCH_SLIDE, { x = panelX - 11, y = panelY })
 refresh(EVT_TOUCH_BREAK, { x = 0, y = 0 })
-equal(state.mode, "menu", "a slide off the gear does not open settings")
+equal(state.mode, "menu", "a slide does not open settings")
 -- A press longer than the tap time sends no TAP, and BREAK reports (0, 0).
-refresh(EVT_TOUCH_FIRST, { x = gearX, y = gearY })
-refresh(EVT_TOUCH_SLIDE, { x = gearX + 4, y = gearY })
+refresh(EVT_TOUCH_FIRST, { x = panelX, y = panelY })
+refresh(EVT_TOUCH_SLIDE, { x = panelX + 4, y = panelY })
 refresh(EVT_TOUCH_BREAK, { x = 0, y = 0 })
 settleDrawer()
-equal(state.mode, "configure", "gear opens settings")
-equal(state.drag, nil, "gear press must not start drag")
+equal(state.mode, "configure", "a panel tap opens settings")
+equal(state.drag, nil, "opening settings ends the drag")
 equal(state.nativeDrawer.kind, "dialog", "configuration uses native centered dialog")
 equal(state.drawerBack, nil, "standard configuration has no custom return button")
 equal(state.drawerControls[1].row.properties.y, 4, "first setting starts below native header")
@@ -717,7 +696,7 @@ equal(state.mode, "menu", "native popup cancellation needs no drawer navigation"
 equal(state.nativeDrawer, nil, "catalog is a native selection popup, not a button drawer")
 local selection = widget.lvglMock.menu()
 equal(selection.title, "Select panel", "+ opens native panel selection")
-equal(#selection.values, #state.handlers.editor.CATALOG, "popup offers catalog labels")
+equal(#selection.values, #state.handlers.editor.CATALOG, "popup offers only catalog labels")
 local stateWidget
 local oldTextType
 for _, item in ipairs(state.handlers.editor.CATALOG) do
@@ -772,12 +751,6 @@ equal(state.previews[2].background.hidden, true, "new panel replaces placeholder
 equal(#context.document.panels, 1, "new panel preview does not commit the draft")
 dragOntoAdd(2)
 rect = state.controls[2].rect
-tap(rect.x + rect.w - 48, rect.y + 12)
-equal(#context.editorSession.draft.panels, 2, "former X target does not remove panel")
-equal(state.mode, "menu", "former X target does not configure")
-refresh(EVT_TOUCH_FIRST, { x = rect.x + rect.w - 48, y = rect.y + 12 })
-assert(state.drag, "former X target is draggable panel body")
-refresh(EVT_TOUCH_BREAK)
 tap(rect.x + rect.w - 12, rect.y + 12)
 settleDrawer()
 local function removePanel()
@@ -841,6 +814,10 @@ equal(state.addRect, nil, "full grid hides + tile")
 local firstPanel, secondPanel = context.panels[1], context.panels[2]
 local firstRect, secondRect = state.controls[1].rect, state.controls[2].rect
 refresh(EVT_TOUCH_FIRST, { x = firstRect.x + 55, y = firstRect.y + 40 })
+assert(state.drag.pending, "move candidates are prepared incrementally")
+while state.drag.pending do
+    refresh()
+end
 equal(#state.drag.positions, 16, "full grid offers compatible swap positions")
 refresh(EVT_TOUCH_SLIDE, { x = secondRect.x + 55, y = secondRect.y + 40 })
 refresh(EVT_TOUCH_BREAK)
@@ -850,6 +827,8 @@ equal(firstPanel.instance, context.panels[1].instance, "swap keeps first live in
 equal(secondPanel.instance, context.panels[2].instance, "swap keeps second live instance")
 equal(firstPanel.container.properties.x, secondRect.x, "first live panel follows swap")
 equal(secondPanel.container.properties.x, firstRect.x, "second live panel follows swap")
+assert(secondPanel.instance.area.frame.reserved, "a panel previewed under the menu button keeps clear of it")
+assert(not firstPanel.instance.area.frame.reserved, "a panel previewed away from the menu button uses its corner")
 equal(context.document.panels[1].col, 0, "swap leaves committed geometry untouched")
 firstRect = state.controls[1].rect
 refresh(EVT_TOUCH_FIRST, { x = firstRect.x + 55, y = firstRect.y + 40 })
@@ -859,6 +838,9 @@ equal(context.editorSession.draft.panels[1].col, 0, "reverse drag swaps back")
 local blockedRect = state.controls[1].rect
 refresh(EVT_TOUCH_FIRST, { x = blockedRect.x + blockedRect.w - 8, y = blockedRect.y + blockedRect.h - 8 })
 assert(state.drag and state.drag.resize, "full-grid corner starts resizing")
+while state.drag.pending do
+    refresh()
+end
 equal(#state.drag.positions, 1, "occupied cells exclude expanded resize candidates")
 refresh(EVT_TOUCH_SLIDE, { x = 470, y = 260 })
 refresh(EVT_TOUCH_BREAK)
@@ -2067,6 +2049,221 @@ back()
 equal(context.panels[1].instance.window, 12000, "preview must use its saved fixed window")
 exitWith("Discard changes")
 widget.lvglMock.setFullScreen(false)
+
+do
+    local function chooseGrid(size)
+        local button = context.aerogridMenu
+        assert(
+            button.editShown and string.find(button.editImage.properties.file, "assets/aerogrid%-mark%-edit%-%d+%.png$"),
+            "editing shows the gear mark"
+        )
+        tap(10, 10)
+        settleDrawer()
+        local menu = widget.lvglMock.menu()
+        equal(menu.title, "Grid size", "layout grid selector")
+        equal(#menu.values, 3, "only supported grid sizes are offered")
+        menu.set((size - 2) / 2)
+        settleDrawer()
+        settle()
+    end
+    local zone = { x = 0, y = 0, w = 800, h = 480 }
+    widget.lvglMock.setFullScreen(true)
+    load("edit-pair", nil, zone)
+    open()
+    local savedWidth = context.panels[1].container.properties.w
+    local rootChildren = #context.root.children
+    chooseGrid(6)
+    equal(context.editorSession.draft.grid.columns, 6, "grid selector updates the draft")
+    equal(context.document.grid.columns, 4, "grid selector does not change the committed layout")
+    equal(#context.editorUi.cells, 36, "six-row editor builds every cell")
+    equal(context.editorSession.draft.panels[2].col, 1, "grid changes preserve cell placement")
+    assert(context.panels[1].container.properties.w < savedWidth, "live preview uses the new grid")
+    chooseGrid(8)
+    equal(#context.editorUi.cells, 64, "eight-row editor builds every cell")
+    equal(#context.root.children, rootChildren, "grid changes reuse the editor screen")
+    local state = context.editorUi
+    local from, target = state.controls[1].rect, state.cells[64].rect
+    refresh(EVT_TOUCH_FIRST, { x = from.x + 45, y = from.y + 35 })
+    refresh(EVT_TOUCH_SLIDE, { x = target.x + 45, y = target.y + 35 })
+    refresh(EVT_TOUCH_BREAK)
+    equal(context.editorSession.draft.panels[1].col, 7, "drag reaches the last column")
+    equal(context.editorSession.draft.panels[1].row, 7, "drag reaches the last row")
+    chooseGrid(4)
+    equal(context.editorSession.draft.grid.columns, 8, "smaller grid cannot cut off a panel")
+    assert(context.editorUi.statusError, "rejected grid change is reported")
+    exitWith("Discard changes")
+    widget.pump(context, 60)
+    equal(context.document.grid.columns, 4, "discard restores the saved grid")
+    equal(context.panels[1].container.properties.w, savedWidth, "discard restores saved pixel geometry")
+    for _, size in ipairs({ 6, 8 }) do
+        write("edit-grid-" .. size, document(1, size))
+        load("edit-grid-" .. size, nil, zone)
+        local expected = assert(context.grid.rect(context.zone, context.document.panels[1], size, size, 4))
+        equal(context.panels[1].container.properties.w, expected.w, "loaded dashboard uses its saved grid")
+        open()
+        local state = context.editorUi
+        local add = state.addRect
+        tap(add.x + add.w / 2, add.y + add.h / 2)
+        settleDrawer()
+        local menu = widget.lvglMock.menu()
+        for index, item in ipairs(state.handlers.editor.CATALOG) do
+            if item.type == "metric" then
+                menu.set(index)
+                break
+            end
+        end
+        settleDrawer()
+        back()
+        local newPanel = context.panels[2]
+        assert(newPanel and newPanel.placement.col == 1, "larger grid can add panels")
+        local rect = assert(context.grid.rect(context.zone, newPanel.placement, size, size, 4))
+        equal(newPanel.container.properties.x, rect.x, "new panel preview uses the draft grid")
+        local from, target = state.controls[1].rect, state.cells[size * size].rect
+        refresh(EVT_TOUCH_FIRST, { x = from.x + 45, y = from.y + 35 })
+        refresh(EVT_TOUCH_SLIDE, { x = target.x + 45, y = target.y + 35 })
+        refresh(EVT_TOUCH_BREAK)
+        exitWith("Save")
+        settleSave()
+        widget.pump(context, 150)
+        equal(context.editorUi, nil, "larger grid saves and exits")
+        equal(context.document.grid.columns, size, "save keeps the selected grid")
+        equal(context.document.panels[1].col, size - 1, "save keeps the last-column placement")
+        equal(context.document.panels[1].row, size - 1, "save keeps the last-row placement")
+        local stored = assert(hostIo.open(path .. "AEROGRID/layouts/edit-grid-" .. size .. ".yaml", "r"))
+        local text = stored:read("*a")
+        stored:close()
+        local parsed = assert(context.yaml.parse(text))
+        equal(parsed.grid.columns, size, "persisted YAML keeps grid dimensions")
+        equal(parsed.panels[1].col, size - 1, "persisted YAML keeps edge placements")
+    end
+    -- Touch jitter within a tap's slop neither moves the panel nor dirties the draft.
+    load("edit-pair", nil, zone)
+    open()
+    local from = context.editorUi.controls[1].rect
+    for _, corner in ipairs({ false, true }) do
+        local x = corner and from.x + from.w - 8 or from.x + math.floor(from.w / 2)
+        local y = corner and from.y + from.h - 8 or from.y + math.floor(from.h / 2)
+        refresh(EVT_TOUCH_FIRST, { x = x, y = y })
+        refresh(EVT_TOUCH_SLIDE, { x = x + 4, y = y })
+        refresh(EVT_TOUCH_BREAK)
+        equal(context.editorSession.dirty, false, "jitter leaves the draft clean")
+        equal(context.editorUi.mode, "configure", "jitter still taps the panel")
+        settleDrawer()
+        back()
+    end
+    -- Leaving fullscreen while the changed grid is still being built keeps the draft.
+    tap(10, 10)
+    settleDrawer()
+    widget.lvglMock.menu().set(2)
+    local draft = context.editorSession
+    for _ = 1, 10 do
+        if draft.dirty and context.editorUi.buildStage then
+            break
+        end
+        refresh(nil, nil, true)
+    end
+    assert(draft.dirty and context.editorUi.buildStage, "grid change rebuilds the editor")
+    widget.lvglMock.setFullScreen(false)
+    refresh()
+    equal(context.editorStash, draft, "a draft left mid-rebuild is kept")
+    widget.pump(context, 80)
+    widget.lvglMock.setFullScreen(true)
+    settle()
+    equal(context.editorSession.draft.grid.columns, 6, "the resumed draft keeps its grid")
+    exitWith("Discard changes")
+    widget.pump(context, 60)
+    -- Changing the grid of a full layout spreads its panel updates over callbacks.
+    load("edit-full", nil, zone)
+    open()
+    chooseGrid(8)
+    for _ = 1, 40 do
+        if not context.editorUi.geometryPending then
+            break
+        end
+        refresh()
+    end
+    equal(context.editorUi.geometryPending, nil, "every panel reaches the new grid")
+    for _, entry in ipairs(context.panels) do
+        local expected = assert(context.grid.rect(context.zone, entry.placement, 8, 8, 4))
+        equal(entry.container.properties.w, expected.w, entry.placement.id .. ": previewed on the new grid")
+    end
+    exitWith("Discard changes")
+    widget.pump(context, 60)
+    load("edit-pair", nil, zone)
+    open()
+    chooseGrid(6)
+    exitWith("Save")
+    settleSave()
+    widget.pump(context, 150)
+    equal(context.document.grid.columns, 6, "saving a grid change rebuilds with the new dimensions")
+    equal(#context.errors, 0, "changing a saved layout's grid introduces no load errors")
+    local expected = assert(context.grid.rect(context.zone, context.document.panels[1], 6, 6, 4))
+    equal(context.panels[1].container.properties.w, expected.w, "reloaded panels use the changed grid")
+    for _, size in ipairs({ 6, 8 }) do
+        local name = "edit-dense-" .. size
+        write(name, document(size * size, size))
+        load(name, nil, zone)
+        refresh(EVT_VIRTUAL_ENTER)
+        settle()
+        local state = context.editorUi
+        equal(state.addRect, nil, "dense larger grids hide the add tile")
+        local first, last = state.controls[1].rect, state.controls[size * size].rect
+        refresh(EVT_TOUCH_FIRST, { x = first.x + 45, y = first.y + 35 })
+        while state.drag.pending do
+            refresh()
+        end
+        equal(#state.drag.positions, size * size, "dense larger grids offer every swap")
+        refresh(EVT_TOUCH_SLIDE, { x = last.x + 45, y = last.y + 35 })
+        refresh(EVT_TOUCH_BREAK)
+        equal(context.editorSession.draft.panels[1].col, size - 1, "dense grid can swap into the last column")
+        equal(context.editorSession.draft.panels[1].row, size - 1, "dense grid can swap into the last row")
+        exitWith("Save")
+        settleSave()
+        for _ = 1, 150 do
+            refresh()
+        end
+        equal(context.editorUi, nil, "dense grid saves and exits")
+        equal(#context.errors, 0, "dense save reloads cleanly")
+        equal(context.document.panels[1].col, size - 1, "dense save keeps the swap")
+    end
+    for _, size in ipairs({ 6, 8 }) do
+        local name = "edit-resize-" .. size
+        local text = string.gsub(
+            document(1, size),
+            "          label: ALT",
+            "          label: ALT\n          unit: m\n          precision: 1\n          rangeMin: 0\n          rangeMax: 100"
+                .. "\n        - source: RxBt\n          label: RX\n          unit: V\n          precision: 1\n          rangeMin: 0\n          rangeMax: 100"
+                .. "\n        - source: Curr\n          label: CURRENT\n          unit: A\n          precision: 1\n          rangeMin: 0\n          rangeMax: 100"
+        )
+        write(name, text)
+        load(name, nil, zone)
+        open()
+        local state = context.editorUi
+        local from = state.controls[1].rect
+        refresh(EVT_TOUCH_FIRST, { x = from.x + from.w - 8, y = from.y + from.h - 8 })
+        assert(state.drag.pending, "large-grid resize candidates are prepared incrementally")
+        local pending = state.drag.pending
+        refresh()
+        assert(pending.rowSpan <= 3, "one callback must not validate the whole large grid")
+        local target = state.cells[size * size].rect
+        refresh(EVT_TOUCH_SLIDE, { x = target.x + target.w - 8, y = target.y + target.h - 8 })
+        refresh(EVT_TOUCH_BREAK)
+        equal(state.session.draft.panels[1].colSpan, size, "queued drag expands to full grid width")
+        equal(state.session.draft.panels[1].rowSpan, size, "queued drag expands to full grid height")
+        equal(#state.session.draft.panels[1].config.metrics, 3, "resize retains all configured readings")
+        from = state.controls[1].rect
+        refresh(EVT_TOUCH_FIRST, { x = from.x + 8, y = from.y + 8 })
+        assert(state.drag.pending, "opposite-corner resize is also staged")
+        refresh(EVT_TOUCH_SLIDE, { x = target.x + 8, y = target.y + 8 })
+        refresh(EVT_TOUCH_BREAK)
+        equal(state.session.draft.panels[1].col, size - 1, "queued opposite-corner drag preserves right anchor")
+        equal(state.session.draft.panels[1].row, size - 1, "queued opposite-corner drag preserves bottom anchor")
+        equal(state.session.draft.panels[1].colSpan, 1, "opposite-corner drag shrinks width")
+        equal(state.session.draft.panels[1].rowSpan, 1, "opposite-corner drag shrinks height")
+        exitWith("Discard changes")
+        widget.pump(context, 60)
+    end
+end
 
 widget.lvglMock.setAppMode(false)
 for name in pairs(events) do

@@ -24,17 +24,17 @@ context.editorController.restorePreview = function()
     restored = restored + 1
 end
 context.editorUiModule = {
-    close = function(_, discard)
-        assert(discard == false)
+    close = function()
         closed = closed + 1
         context.editorUi = nil
     end,
 }
+local brokerTasks = {}
 local broker = {
     documentLoaded = true,
     filename = context.aerogridMenu.modelFilename,
     tasks = function()
-        return {}
+        return brokerTasks
     end,
 }
 context.flightFactory = { broker = broker }

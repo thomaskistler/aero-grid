@@ -177,11 +177,11 @@ end
 
 local function testDerivedDebrief()
     local session = newSession()
-    assert(not editor.deriveDebrief(session), "a layout's own debrief is never derived")
+    assert(not editor.deriveDebrief(session, { tiles = {} }), "a layout's own debrief is never derived")
     assert(session.draft.debrief == nil)
 
     editor.setDebriefDerived(session, true)
-    assert(editor.deriveDebrief(session) and type(session.draft.debrief) == "table")
+    assert(editor.deriveDebrief(session, { tiles = {} }) and type(session.draft.debrief) == "table")
     assert(session.debriefDerived and not session.dirty, "deriving is not an edit")
 
     assert(editor.editDebrief(session, "addTile"))
@@ -873,6 +873,206 @@ local function testOptionalNumbersCanBeCleared()
     end
 end
 
+local function testGridSizes()
+    for _, size in ipairs({ 4, 6, 8 }) do
+        local session = newSession()
+        assert(editor.setGridSize(session, size))
+        assert(session.dirty == (size ~= 4))
+        assert(session.original.grid.columns == 4, "grid changes must not mutate the saved layout")
+        assert(session.draft.panels[2].col == 1, "grid changes preserve cell coordinates")
+        assert(#editor.availablePositions(session, 1, 1) == size * size - 2)
+        assert(editor.move(session, size - 1, size - 1))
+        assert(session.draft.panels[1].col == size - 1 and session.draft.panels[1].row == size - 1)
+        assert(#editor.movePositions(session) == size * size, "every cell is a distinct move or swap destination")
+        assert(not editor.move(session, 1, 0), "moves must respect the selected grid boundary")
+        if size > 4 then
+            session.dirty = false
+            local changed, message = editor.setGridSize(session, 4)
+            assert(not changed and string.find(message, "first", 1, true))
+            assert(session.draft.grid.columns == size and not session.dirty, "rejected shrink is atomic")
+        end
+        local valid, saved = editor.apply(session)
+        assert(valid, table.concat(saved or {}, "; "))
+        assert(saved.grid.columns == size and saved.panels[1].row == size - 1)
+        assert(editor.move(session, -(size - 1), -(size - 1)))
+        assert(editor.setGridSize(session, 4))
+        editor.cancel(session)
+        assert(session.draft.grid.columns == size, "cancel restores the saved grid")
+    end
+    local session = newSession()
+    for _, invalid in ipairs({ 0, 5, 7, 9, "6" }) do
+        assert(not editor.setGridSize(session, invalid))
+        assert(not session.dirty and session.draft.grid.columns == 4)
+    end
+    for _, typeName in ipairs({ "metric", "chart", "host-diagnostics" }) do
+        for _, size in ipairs({ 6, 8 }) do
+            session = newSession({ version = layout.VERSION, grid = { columns = size, rows = size }, panels = {} })
+            assert(editor.add(session, typeName))
+            local placement = session.draft.panels[1]
+            local offered = false
+            for _, span in ipairs(editor.sizes(session)) do
+                offered = offered or span == size .. "x" .. size
+            end
+            assert(offered, typeName .. " must support the full grid")
+            assert(editor.resize(session, size - placement.colSpan, size - placement.rowSpan))
+            assert(#editor.resizePositions(session, false, false) > 0)
+            local valid, saved = editor.apply(session)
+            assert(valid, table.concat(saved or {}, "; "))
+            assert(saved.panels[1].colSpan == size)
+        end
+    end
+    for _, size in ipairs({ 6, 8 }) do
+        session = newSession({ version = layout.VERSION, grid = { columns = size, rows = size }, panels = {} })
+        for _ = 1, size * size do
+            assert(editor.add(session, "metric"), "all grid cells must be available")
+        end
+        assert(not editor.add(session, "metric"), "full grids reject additional panels")
+        assert(session.draft.panels[size * size].col == size - 1)
+        assert(session.draft.panels[size * size].row == size - 1)
+    end
+    -- A 320 px screen offers 4 x 4 and 6 x 6 only.
+    LCD_W = 320
+    session = newSession()
+    local changed, message = editor.setGridSize(session, 8)
+    assert(not changed and string.find(message, "480 pixels", 1, true), tostring(message))
+    assert(session.draft.grid.columns == 4 and not session.dirty)
+    assert(editor.setGridSize(session, 6))
+    LCD_W = nil
+end
+
+local function testIncrementalResize()
+    local calls = 0
+    modules["resize-test"] = {
+        id = "resize-test",
+        supportedSpans = { "any" },
+        settings = {},
+        create = function()
+            return {}
+        end,
+        validateSettings = function(_, span)
+            calls = calls + 1
+            return span.colSpan < span.rowSpan and { "width must cover height" } or {}
+        end,
+    }
+    for _, size in ipairs({ 4, 6, 8 }) do
+        local session = newSession({
+            version = layout.VERSION,
+            grid = { columns = size, rows = size },
+            panels = {
+                { id = "selected", type = "resize-test", col = 1, row = 1, colSpan = 2, rowSpan = 2 },
+                { id = "neighbour", type = "sample", col = 0, row = 0, colSpan = 1, rowSpan = 1 },
+            },
+        })
+        for _, left in ipairs({ false, true }) do
+            for _, top in ipairs({ false, true }) do
+                local job = assert(editor.beginResize(session, left, top))
+                local done
+                repeat
+                    calls = 0
+                    done = editor.stepResize(job)
+                    assert(calls <= 1, "one resize step validates at most one candidate")
+                until done
+                local expected = {}
+                for height = 1, size do
+                    for width = 1, size do
+                        local candidate = {
+                            col = left and 3 - width or 1,
+                            row = top and 3 - height or 1,
+                            colSpan = width,
+                            rowSpan = height,
+                        }
+                        if
+                            grid.validatePlacement(candidate, size, size)
+                            and not grid.overlaps(candidate, session.draft.panels[2])
+                            and width >= height
+                        then
+                            expected[#expected + 1] = candidate
+                        end
+                    end
+                end
+                assert(#job.positions == #expected, "staged resizing must retain every legal span")
+                for index, position in ipairs(job.positions) do
+                    for key, value in pairs(position) do
+                        assert(value == expected[index][key], "staged resizing must preserve anchors and span order")
+                    end
+                end
+                assert(not session.dirty, "preparing candidates must not edit the draft")
+            end
+        end
+    end
+end
+
+local function testAddOnFullGridStaysCheap()
+    -- A wide panel that fits nowhere must not search every span it declares.
+    local spans = {}
+    for rows = 1, 8 do
+        for columns = math.max(2, rows), 8 do
+            spans[#spans + 1] = columns .. "x" .. rows
+        end
+    end
+    modules.wide = { id = "wide", supportedSpans = spans, settings = {}, create = function() end }
+    local panels = {}
+    for index = 0, 62 do
+        panels[#panels + 1] = {
+            id = "p" .. index,
+            type = "sample",
+            col = index % 8,
+            row = index // 8,
+            colSpan = 1,
+            rowSpan = 1,
+            config = { label = "P" },
+        }
+    end
+    local session = newSession({ version = layout.VERSION, grid = { columns = 8, rows = 8 }, panels = panels })
+    local ticks = 0
+    debug.sethook(function()
+        ticks = ticks + 1
+    end, "", 200)
+    local added = editor.add(session, "wide")
+    debug.sethook()
+    modules.wide = nil
+    assert(not added, "a wide panel cannot fit in one free cell")
+    assert(ticks * 200 < 12000, "adding to a full grid used " .. ticks * 200 .. " instructions")
+end
+
+local function testMoveOnMixedDenseGridIsStaged()
+    -- Wide, tall and single panels fill an 8x8 grid; each move step must stay small.
+    local panels = {}
+    local function add(id, col, row, colSpan, rowSpan)
+        panels[#panels + 1] =
+            { id = id, type = "sample", col = col, row = row, colSpan = colSpan, rowSpan = rowSpan, config = {} }
+    end
+    for col = 0, 6, 2 do
+        add("w" .. col, col, 0, 2, 1)
+        add("x" .. col, col, 1, 2, 1)
+    end
+    for col = 0, 7 do
+        add("t" .. col, col, 2, 1, 2)
+    end
+    for row = 4, 7 do
+        for col = 0, 7 do
+            add("s" .. row .. col, col, row, 1, 1)
+        end
+    end
+    local session = newSession({ version = layout.VERSION, grid = { columns = 8, rows = 8 }, panels = panels })
+    session.selected = #panels
+    local expected = #editor.movePositions(session)
+    local job = assert(editor.beginMove(session))
+    local worst, done = 0, false
+    while not done do
+        local ticks = 0
+        debug.sethook(function()
+            ticks = ticks + 1
+        end, "", 200)
+        done = editor.stepMove(job)
+        debug.sethook()
+        worst = math.max(worst, ticks * 200)
+    end
+    assert(#job.positions == expected and expected == 32, "staged moves find " .. #job.positions)
+    assert(worst <= 2000, "one move step used " .. worst .. " instructions")
+end
+
+testIncrementalResize()
 testAllPanelDrawersStartWithLabel()
 testCatalogAlphabeticalOrder()
 testNestedStateLists()
@@ -893,3 +1093,6 @@ testDeclaredEntryFieldsAreAlwaysOffered()
 testResizePreservesSpanDependentSettings()
 testOptionalNumbersCanBeCleared()
 testDrawerLabelsFit()
+testGridSizes()
+testAddOnFullGridStaysCheap()
+testMoveOnMixedDenseGridIsStaged()

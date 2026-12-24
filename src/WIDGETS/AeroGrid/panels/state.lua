@@ -169,6 +169,7 @@ function statePanel.regionsFor(context, rect)
         frame = builder.frame(context.theme, rect, fonts),
         forms = { sample },
         draws = { rows = supporting ~= nil, visual = false },
+        descends = true,
         rowItems = entries[3] and 2 or 1,
         supporting = supporting,
     }

@@ -96,7 +96,11 @@ for _, section in ipairs(sections) do
     if section then
         equal(context.document.debrief, section)
     else
-        -- Without a section of its own the layout derives its debrief again.
+        -- Without a section of its own the layout derives its debrief again,
+        -- a few panels per callback.
+        assert(fixture.pumpUntil(context, function(host)
+            return not host.debriefDerivePending
+        end, 40))
         assert(context.debriefGenerated and #context.document.debrief.tiles > 0, "the debrief must be derived again")
     end
     equal(fixture.instanceOf(context, "power"), compatible)

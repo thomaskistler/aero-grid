@@ -36,6 +36,9 @@
 local MAX_TASK_SLOTS = 32
 -- Consecutive zero-charge turns one task may take per callback.
 local FREE_TURNS = 8
+-- Denials one callback records before it stops looking for free work, so a
+-- long backlog is not walked task by task once nothing charged can run.
+local DENIALS = 8
 --- `SLOTS` caps one turn; `CAPACITY` is the default allowance of one callback.
 --- A task due `NEVER` sleeps until a source wakes it.
 local scheduler = {
@@ -68,13 +71,16 @@ end
 
 --- Create one scheduler.
 --- `fail(task, message)` reports a failed task once. `charge(task, spent)`
---- observes every non-zero charge.
+--- observes every non-zero charge. `overhead` is the fraction of a slot the
+--- host spends around each charged turn, charged on top of the step.
 ---@param dependencies? table
 ---@return table scheduler
 function scheduler.new(dependencies)
     dependencies = dependencies or {}
     local fail, charge = dependencies.fail, dependencies.charge
     local capacity = dependencies.capacity == nil and scheduler.CAPACITY or dependencies.capacity
+    local overhead = dependencies.overhead or 0
+    assert(type(overhead) == "number" and overhead >= 0 and overhead <= 1, "overhead must be from 0 to 1 slot")
     assert(
         type(capacity) == "number" and capacity > 0 and capacity < math.huge and capacity % 1 == 0,
         "capacity must be a positive whole number"
@@ -119,11 +125,23 @@ function scheduler.new(dependencies)
         return record(task)
     end
 
+    --- Find an enrolled task among those sharing its key.
     local function positionOf(task)
-        for index = 1, count do
-            if tasks[index] == task then
-                return index
+        local key = records[task].key
+        local low, high = 1, count + 1
+        while low < high do
+            local middle = (low + high) // 2
+            if keys[middle] < key then
+                low = middle + 1
+            else
+                high = middle
             end
+        end
+        while low <= count and keys[low] == key do
+            if tasks[low] == task then
+                return low
+            end
+            low = low + 1
         end
     end
 
@@ -210,6 +228,30 @@ function scheduler.new(dependencies)
         end
     end
 
+    --- Withdraw every task `drop` names, in one pass. Not for use inside a step.
+    ---@param drop table<AeroGridTask, boolean>
+    ---@return integer removed
+    function self.withdraw(drop)
+        assert(not walk, "withdraw cannot run inside a step")
+        local kept = 0
+        for index = 1, count do
+            local task = tasks[index]
+            if drop[task] then
+                records[task].enrolled = nil
+            else
+                kept = kept + 1
+                tasks[kept], keys[kept] = task, keys[index]
+            end
+        end
+        for index = count, kept + 1, -1 do
+            tasks[index], keys[index] = nil, nil
+        end
+        local removed = count - kept
+        count = kept
+        self.count = kept
+        return removed
+    end
+
     --- Whether a task is enrolled.
     function self.has(task)
         local state = records[task]
@@ -241,7 +283,8 @@ function scheduler.new(dependencies)
     --- Run one callback's work. Every eligible task takes a turn per pass, and a task that asks for
     --- another step runs again only after the rest of the due tasks have had
     --- their turn. Once a task does not fit, nothing charged runs after it,
-    --- though free tasks still do. Consecutive zero-charge turns are limited
+    --- though free tasks still do until eight tasks have been denied.
+    --- Consecutive zero-charge turns are limited
     --- to at most eight per task per callback; unfinished work resumes on the
     --- next callback.
     local function execute(now, slots, context)
@@ -252,12 +295,13 @@ function scheduler.new(dependencies)
         self.callbacks = callback
         current, latest = now, now
         local remaining, deferred, requested, denied = slots, false, 0, 0
+        local owed = 0
 
-        local progressed
+        local progressed, stop
         repeat
             progressed, rerun = false, false
             local index = 1
-            while index <= count and keys[index] <= now do
+            while not stop and index <= count and keys[index] <= now do
                 local task = tasks[index]
                 local state = records[task]
                 local due = task.due or 0
@@ -298,6 +342,7 @@ function scheduler.new(dependencies)
                                     index = index - 1
                                 end
                             end
+                            stop = denied >= DENIALS
                         else
                             walk = index - 1
                             local ok, used, again = pcall(task.step, task, now, granted, context)
@@ -337,6 +382,13 @@ function scheduler.new(dependencies)
                             state.ran = callback
                             state.spent = state.spent + spent
                             remaining = remaining - spent
+                            if cost ~= 0 and overhead > 0 then
+                                owed = owed + overhead
+                                if owed >= 1 then
+                                    owed = owed - 1
+                                    remaining = remaining > 0 and remaining - 1 or 0
+                                end
+                            end
                             if ok and again and not task.failed then
                                 state.pending = true
                                 progressed = true
@@ -368,7 +420,7 @@ function scheduler.new(dependencies)
                     end
                 end
             end
-        until not (progressed or rerun)
+        until stop or not (progressed or rerun)
 
         current = 0
         return slots - remaining, requested, denied

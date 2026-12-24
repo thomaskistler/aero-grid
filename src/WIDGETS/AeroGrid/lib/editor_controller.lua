@@ -15,7 +15,19 @@ function module.new(dependencies)
     local registerThresholds = dependencies.registerThresholds
     local updateEmptyHint = dependencies.updateEmptyHint
 
+    -- Panel updates per call; a grid change moves every panel, which cannot
+    -- happen in one callback on dense grids.
+    local GEOMETRY_UPDATES = 1
+    -- A full 4 x 4 layout.
+    local ADOPT_PANELS = 16
+
+    --- Move live panels to the document's geometry, a few at a time.
+    ---@return boolean ok
+    ---@return string? error
+    ---@return boolean? more Panels still need moving.
     local function previewLayout(context, document)
+        local dimensions = document.grid
+        local updates = 0
         local placements = {}
         for _, placement in ipairs(document.panels) do
             placements[placement.id] = placement
@@ -35,12 +47,25 @@ function module.new(dependencies)
                     or previous.row ~= placement.row
                     or previous.colSpan ~= placement.colSpan
                     or previous.rowSpan ~= placement.rowSpan
+                    or (previous.columns or context.document.grid.columns) ~= dimensions.columns
+                    or (previous.rows or context.document.grid.rows) ~= dimensions.rows
                 then
-                    local rect, rectError = context.grid.rect(context.zone, placement, 4, 4, 4)
+                    if updates == GEOMETRY_UPDATES then
+                        return true, nil, true
+                    end
+                    updates = updates + 1
+                    local rect, rectError =
+                        context.grid.rect(context.zone, placement, dimensions.columns, dimensions.rows, 4)
                     if not rect then
                         return false, rectError
                     end
                     entry.container:set({ x = rect.x, y = rect.y, w = rect.w, h = rect.h })
+                    local at = entry.frameAt
+                    if at and document == context.document then
+                        at.placement, at.grid = entry.placement, nil
+                    elseif at then
+                        at.placement, at.grid = placement, dimensions
+                    end
                     local ok, updateError = context.panelHost.dispatch(
                         entry,
                         "update",
@@ -53,11 +78,14 @@ function module.new(dependencies)
                         return false, entry.placement.id .. ": preview: " .. tostring(updateError)
                     end
                     entry.rect = nil
+                    context.editorGeometryChanged = true
                     entry.editorPlacement = {
                         col = placement.col,
                         row = placement.row,
                         colSpan = placement.colSpan,
                         rowSpan = placement.rowSpan,
+                        columns = dimensions.columns,
+                        rows = dimensions.rows,
                     }
                 end
             end
@@ -65,19 +93,28 @@ function module.new(dependencies)
         return true
     end
 
+    --- Move panels back to the committed geometry; false while more remain.
     local function finishRestoration(context)
-        local restored, restoreError = previewLayout(context, context.document)
+        local restored, restoreError, more = previewLayout(context, context.document)
         if not restored then
             addError(context, restoreError)
             showErrors(context)
+        elseif more then
+            return false
         end
         for _, entry in ipairs(context.panels) do
             entry.editorPlacement = nil
             entry.editorVisible = nil
         end
+        context.editorGeometryChanged = nil
+        return true
     end
 
+    -- Values sameConfig has compared, so batches can charge for nesting.
+    local visits = 0
+
     local function sameConfig(left, right)
+        visits = visits + 1
         if type(left) ~= "table" or type(right) ~= "table" then
             return left == right
         end
@@ -99,6 +136,11 @@ function module.new(dependencies)
     local function adoptSavedLayout(context, document)
         local current = context.document
         if not document or not current or context.stage or #context.errors > 0 or #context.rejected > 0 then
+            return false
+        end
+        -- Adoption checks and rebinds every panel in one callback; denser
+        -- layouts take the staged reload instead.
+        if #document.panels > ADOPT_PANELS then
             return false
         end
         for key, value in pairs(document) do
@@ -173,6 +215,9 @@ function module.new(dependencies)
             document.panels[index] = placement
             entry.editorPlacement = nil
             entry.editorVisible = nil
+            if entry.frameAt then
+                entry.frameAt.placement, entry.frameAt.grid = placement, nil
+            end
             if entry.module.id == "chart" and entry.instance.preview then
                 entry.instance.history = context.serviceRuntime.byId.history
                 if entry.instance.history then
@@ -185,6 +230,7 @@ function module.new(dependencies)
         end
         context.panels = ordered
         context.document = document
+        context.editorGeometryChanged = nil
         -- Previews never register, so Save is where draft thresholds take over.
         local telemetry = context.serviceRuntime and context.serviceRuntime.byId.telemetry
         if telemetry then
@@ -202,44 +248,81 @@ function module.new(dependencies)
         return true
     end
 
+    -- Comparison work per callback: each panel costs 4, each compared
+    -- settings value 1, and resolving settings for a new size 20 more.
+    local COMPARE_BATCH = 240
+
     local function startPanelPreview(context, document, preview)
-        local placements, existing, actions = {}, {}, {}
+        local placements, entries = {}, {}
         for _, placement in ipairs(document.panels) do
             placements[placement.id] = placement
         end
-        for _, entry in ipairs(context.panels) do
+        for index, entry in ipairs(context.panels) do
+            entries[index] = entry
+        end
+        return {
+            actions = {},
+            index = 1,
+            preview = preview ~= false,
+            grid = document.grid,
+            document = document,
+            placements = placements,
+            entries = entries,
+            existing = {},
+            compared = 0,
+        }
+    end
+
+    --- Compare a batch of panels with the document, queueing an action for
+    --- each changed or new panel.
+    local function comparePanels(context, job)
+        local entries, placements, existing = job.entries, job.placements, job.existing
+        local work, start = 0, visits
+        while job.compared < #entries and work + visits - start < COMPARE_BATCH do
+            work = work + 4
+            job.compared = job.compared + 1
+            local entry = entries[job.compared]
             local placement = placements[entry.placement.id]
             existing[entry.placement.id] = true
             local changed = not placement
                 or placement.type ~= entry.placement.type
                 or not sameConfig(placement.config, entry.placement.config)
-            if not changed and preview == false then
+            if not changed and not job.preview then
                 changed = entry.failed or type(entry.instance) == "table" and entry.instance.preview == true
                 if
                     not changed
                     and (entry.placement.colSpan ~= placement.colSpan or entry.placement.rowSpan ~= placement.rowSpan)
                 then
-                    local resolved, warnings = context.panelHost.resolveSettings(
+                    work = work + 20
+                    local settings, warnings = context.panelHost.resolveSettings(
                         entry.module,
                         placement.config,
                         { colSpan = placement.colSpan, rowSpan = placement.rowSpan }
                     )
-                    changed = #warnings > 0 or not sameConfig(resolved, entry.settings)
+                    changed = #warnings > 0 or not sameConfig(settings, entry.settings)
                 end
             end
             if changed then
-                actions[#actions + 1] = { entry = entry, placement = placement }
+                job.actions[#job.actions + 1] = { entry = entry, placement = placement }
             end
         end
-        for _, placement in ipairs(document.panels) do
+        if job.compared < #entries then
+            return
+        end
+        for _, placement in ipairs(job.document.panels) do
             if not existing[placement.id] then
-                actions[#actions + 1] = { placement = placement }
+                job.actions[#job.actions + 1] = { placement = placement }
             end
         end
-        return { actions = actions, index = 1, preview = preview ~= false }
+        job.entries, job.placements, job.existing, job.document = nil, nil, nil, nil
     end
 
     local function advancePanelPreview(context, job)
+        if job.entries then
+            -- Rebuilds start in the callback after the comparison ends.
+            comparePanels(context, job)
+            return false
+        end
         local action = job.actions[job.index]
         if not action then
             return true
@@ -289,7 +372,7 @@ function module.new(dependencies)
         local pool = context.editorPreviewContainers or {}
         local container = table.remove(pool)
         local placement = job.preview and context.editorModule.clone(action.placement) or action.placement
-        local entry, buildError, failedContainer = buildPanel(context, placement, container, job.preview)
+        local entry, buildError, failedContainer = buildPanel(context, placement, container, job.preview, job.grid)
         if not entry then
             if failedContainer or container then
                 context.editorPreviewContainers = pool
@@ -312,8 +395,10 @@ function module.new(dependencies)
         if context.editorPreviewChanged then
             context.editorPreviewChanged = nil
             context.editorRestore = startPanelPreview(context, context.document, false)
-        else
-            finishRestoration(context)
+        elseif context.editorGeometryChanged then
+            context.editorRestore = { actions = {}, index = 1, preview = false }
+        elseif not finishRestoration(context) then
+            context.editorRestore = { actions = {}, index = 1, preview = false }
         end
     end
 
@@ -326,10 +411,9 @@ function module.new(dependencies)
             job.index = job.index + 1
             return
         end
-        if not done then
+        if not done or not finishRestoration(context) then
             return
         end
-        finishRestoration(context)
         local entries, ordered = {}, {}
         for _, entry in ipairs(context.panels) do
             entries[entry.placement.id] = entry
@@ -345,23 +429,36 @@ function module.new(dependencies)
         updateEmptyHint(context)
     end
 
-    --- The draft's thresholds by sensor, as the telemetry registry would own
-    --- them once saved. Each placement resolves through the module of a panel
-    --- of its type already built for the editor.
-    ---@return table<string, table>?
-    local function draftThresholds(context, panels)
+    -- Work units gathered per callback: each panel costs THRESHOLD_PANEL and
+    -- each threshold it declares one more.
+    local THRESHOLD_BATCH, THRESHOLD_PANEL = 24, 4
+
+    --- Gather a draft's thresholds by sensor, as the telemetry registry would
+    --- own them once saved, a few panels per callback. `job.panels` names the
+    --- panels; each resolves through the module of a panel of its type already
+    --- built for the editor. Returns true and the thresholds once every panel
+    --- has been read.
+    local function draftThresholds(context, job)
         local telemetry = context.serviceRuntime and context.serviceRuntime.byId.telemetry
+        local panels = job.panels
         if not telemetry or type(panels) ~= "table" then
-            return nil
+            return true, nil
         end
-        local modules = {}
-        for _, entry in ipairs(context.panels or {}) do
-            if type(entry.module) == "table" and entry.placement then
-                modules[entry.placement.type] = entry.module
+        if not job.modules then
+            local modules = {}
+            for _, entry in ipairs(context.panels or {}) do
+                if type(entry.module) == "table" and entry.placement then
+                    modules[entry.placement.type] = entry.module
+                end
             end
+            job.modules, job.map, job.index = modules, {}, 0
         end
-        local owners = {}
-        for index, placement in ipairs(panels) do
+        local modules, map, work = job.modules, job.map, 0
+        local index = job.index
+        while index < #panels and work < THRESHOLD_BATCH do
+            index = index + 1
+            work = work + THRESHOLD_PANEL
+            local placement = panels[index]
             local panel = type(placement) == "table" and modules[placement.type]
             local hook = panel and rawget(panel, "thresholds")
             if type(hook) == "function" then
@@ -371,14 +468,22 @@ function module.new(dependencies)
                     { colSpan = placement.colSpan, rowSpan = placement.rowSpan }
                 )
                 local ok, list = pcall(hook, settings)
-                owners[index] = ok and type(list) == "table" and list or nil
+                if ok and type(list) == "table" then
+                    -- Draft order is layout order, so the first panel
+                    -- setting a sensor owns it as telemetry.ownedThresholds
+                    -- rules.
+                    local owned = telemetry.ownedThresholds({ { id = 1 } }, { list })
+                    for sensor, spec in pairs(owned) do
+                        if map[sensor] == nil then
+                            map[sensor] = spec
+                        end
+                        work = work + 1
+                    end
+                end
             end
         end
-        local order = {}
-        for index in ipairs(panels) do
-            order[index] = { id = index }
-        end
-        return telemetry.ownedThresholds(order, owners)
+        job.index = index
+        return index == #panels, map
     end
 
     --- Enter the editor while preserving the current dashboard until saving succeeds.
@@ -485,7 +590,8 @@ function module.new(dependencies)
                 context.grid,
                 context.layoutValidator,
                 context.panelHost,
-                loadPanel
+                loadPanel,
+                true
             )
         end
         if not created or not session then
@@ -495,14 +601,17 @@ function module.new(dependencies)
         end
 
         if not resumed then
-            context.editorModule.setDebriefDerived(session, context.debriefGenerated)
+            -- A debrief still being derived after the load counts as derived:
+            -- the debrief page derives it from the draft itself.
+            local deriving = context.debriefDerivePending ~= nil and session.draft.debrief == nil
+            context.editorModule.setDebriefDerived(session, context.debriefGenerated or deriving)
         end
         context.editorSession = session
         session.debriefMode = debrief
         local handlers = {
             editor = context.editorModule,
-            debriefThresholds = function(panels)
-                return draftThresholds(context, panels)
+            debriefThresholds = function(job)
+                return draftThresholds(context, job)
             end,
             logError = function(operation, message)
                 local placement = session.draft.panels[session.selected]
@@ -576,7 +685,7 @@ function module.new(dependencies)
             --- `saved` is true only when the dashboard's own layout was written;
             --- after Save As this dashboard keeps showing its committed layout.
             close = function(saved)
-                context.editorUiModule.close(context, false)
+                context.editorUiModule.close(context)
                 if not saved then
                     restorePreview(context)
                 end
@@ -593,7 +702,7 @@ function module.new(dependencies)
         local opened, openError = pcall(context.editorUiModule.open, context, session, handlers)
         if not opened then
             if context.editorUi then
-                pcall(context.editorUiModule.close, context, true)
+                pcall(context.editorUiModule.close, context)
             end
             context.editorSession = nil
             lvgl.show(context.page)
@@ -615,7 +724,7 @@ function module.new(dependencies)
             if saving then
                 context.editorUiModule.saveFailure(context, advanceError)
             else
-                context.editorUiModule.close(context, true)
+                context.editorUiModule.close(context)
                 restorePreview(context)
                 context.editorSession = nil
                 addError(context, "editor UI: " .. tostring(advanceError))
@@ -658,10 +767,14 @@ function module.new(dependencies)
         if x >= left and x < left + context.zone.w and y >= top and y < top + context.zone.h then
             x, y = x - left, y - top
         end
-        for _, entry in ipairs(context.panels) do
-            local rect = context.grid.rect(context.zone, entry.placement, 4, 4, 4)
-            if rect and x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h then
-                return true
+        local layout = context.document.grid
+        local col, row, colGap, rowGap = context.grid.cellAt(context.zone, x, y, layout.columns, layout.rows, 4)
+        if col then
+            local covers = context.grid.covers
+            for _, entry in ipairs(context.panels) do
+                if covers(entry.placement, col, row, colGap, rowGap) then
+                    return true
+                end
             end
         end
         -- An empty dashboard must still offer a way to start adding panels.
