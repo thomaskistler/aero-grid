@@ -351,7 +351,9 @@ Then, for each connector:
 #### `MARK`
 
 The arming and disarming triangles on the bottom axis, in the columns of the
-preceding `COLS`, in time order.
+preceding `COLS`, in time order. AeroGrid writes the same markers for every
+series of the same column count, and draws the first `MARK` read for each
+column count.
 
 | Field | Type | Value |
 | --- | --- | --- |
