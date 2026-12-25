@@ -195,16 +195,8 @@ Each phase leaves AeroGrid working and ends with its tests, `make format`,
 
 ### File format
 
-4. **Encoder and decoder.** Add `debrief_file.lua` and `chart_columns.lua`
-   export and restore. Test round trips for all column kinds, seams and
-   markers, quantization (at most one pixel, no overflow with integer
-   inputs), statistic and accent codes including `delta`, effective unit and
-   precision, per-tile spans, empty debriefs, saved axis, thresholds and
-   level runs, skipped extra resolutions and unknown sections, chunk
-   boundaries, and each damaged-file rule.
-5. **Show a decoded debrief.** Encode a live result, decode it, and show it
-   through the debrief view. Compare it with the live debrief in the
-   simulator.
+4. **Encoder and decoder.** Done in #279.
+5. **Show a decoded debrief.** Done in #279.
 
 ### Saving
 
