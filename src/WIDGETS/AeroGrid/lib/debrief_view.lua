@@ -652,13 +652,26 @@ local function buildLines(host, item)
     local tile, area, box = item.tile, item.area, item.box
     local series, consumers = {}, {}
     for index, entry in ipairs(tile.series) do
-        local low, high = view.range(entry.config, entry.columns)
+        local low, high
+        if entry.axis then
+            low, high = 0, 65535
+        else
+            low, high = view.range(entry.config, entry.columns)
+        end
         local spec = entry.thresholds
         if spec then
-            for _, mark in ipairs({ { spec.warning, color.amber }, { spec.critical, color.critical } }) do
+            for _, mark in ipairs({
+                { spec.warning, color.amber, spec.warningPosition },
+                { spec.critical, color.critical, spec.criticalPosition },
+            }) do
                 local value = mark[1]
-                if type(value) == "number" and value > low and value < high then
-                    local fraction = (value - low) / (high - low)
+                local fraction
+                if entry.axis then
+                    fraction = mark[3] and mark[3] / 65535
+                elseif type(value) == "number" and value > low and value < high then
+                    fraction = (value - low) / (high - low)
+                end
+                if fraction then
                     lvgl.hline(box, {
                         x = area.x,
                         y = area.y + area.h - (fraction * area.h + 0.5) // 1,
