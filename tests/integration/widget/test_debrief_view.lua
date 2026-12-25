@@ -618,6 +618,32 @@ end
 assert(covered == 3 * first.area.w, "every column of every series is shaded: " .. covered)
 local middle = first.area.y + first.area.h / 2
 assert(line and math.abs(line - middle) <= 1, "a large threshold sits mid-plot: " .. tostring(line))
+
+local codec = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/debrief_file.lua"))(chartColumns, view.range)
+local live = makeResult("Saved")
+live.tiles = { live.tiles[1] }
+local savedSeries = live.tiles[1].series[1]
+savedSeries.config.rangeMin, savedSeries.config.rangeMax = 3.5, 4.5
+savedSeries.thresholds = { warning = 3.500001, critical = 4.500001 }
+local files = assert(loadfile(root .. "/tests/support/debrief_files.lua"))()(codec, 2000)
+current = assert(files.decode((files.encode(live))))
+fixture.tick(5)
+callback()
+build()
+first = context.debrief.items[1]
+local lines, triangles = 0, 0
+for _, child in ipairs(first.box.children) do
+    local properties = child.properties
+    if child.kind == "hline" and properties.dashGap then
+        lines = lines + 1
+        assert(properties.y == first.area.y + first.area.h, "a visible line rounded to the axis still draws")
+        assert(properties.color == context.theme.color.amber, "the out-of-range critical line does not draw")
+    elseif child.kind == "triangle" then
+        triangles = triangles + 1
+    end
+end
+assert(lines == 1 and triangles == 3, "the saved threshold line and arm markers are rendered")
+
 current = nil
 fixture.pump(context, 5)
 
