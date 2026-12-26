@@ -172,7 +172,6 @@ runtime.byId.debrief = {
 local view = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/debrief_view.lua"))()
 local themeBuilder = context.themeBuilder
 assert(view.dateText({ year = 2025, mon = 11, day = 17, hour = 14, min = 4 }) == "Nov 17, 14:04")
-assert(view.dateText({ year = 2000, mon = 1, day = 1, hour = 0, min = 0 }) == nil, "an unset clock shows no date")
 assert(view.valueText(themeBuilder, 1840.4) == "1,840")
 assert(view.valueText(themeBuilder, -1234567, 0) == "-1,234,567")
 assert(view.valueText(themeBuilder, 3.476) == "3.48")

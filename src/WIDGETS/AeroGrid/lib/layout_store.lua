@@ -86,14 +86,11 @@ local function directory(path)
     return string.sub(path, -1) == "/" and path or path .. "/"
 end
 
---- SD-card root that holds the widget directory.
---- `/WIDGETS/AeroGrid/` yields `/`; any other location yields the widget
---- directory itself, which keeps test copies self-contained.
+--- SD-card root that holds the widget directory (see verifiedFile.sdRoot).
 ---@param widgetPath string
 ---@return string
 function layoutStore.sdRoot(widgetPath)
-    local base = directory(widgetPath)
-    return string.match(base, "^(.*/)WIDGETS/[^/]+/$") or base
+    return writer(widgetPath).sdRoot(widgetPath)
 end
 
 --- Directory of user layouts, kept outside the widget so updates leave it alone.

@@ -159,9 +159,6 @@ function build.HEAD(job, put)
     local year, month, day = started.year or 0, started.mon or 0, started.day or 0
     local hour, minute, second = started.hour or 0, started.min or 0, started.sec or 0
     local duration, flight = result.duration, result.flight or -1
-    if year < 2024 then
-        year, month, day, hour, minute, second = 0, 0, 0, 0, 0, 0
-    end
     check(flight >= -1 and flight <= 2147483647 and flight % 1 == 0, "flight number")
     check(duration >= 0 and duration <= 2147483647 and duration % 1 == 0, "flight time")
     check(year <= 65535 and dateValid(year, month, day, hour, minute, second), "flight start")

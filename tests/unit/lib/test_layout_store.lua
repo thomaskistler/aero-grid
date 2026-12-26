@@ -6,7 +6,8 @@ local assertions = assert(loadfile(root .. "/tests/support/assertions.lua"))()
 local layoutStore = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/layout_store.lua"))()
 local registry = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/layout_registry.lua"))()
 local nameRegistry = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/name_registry.lua"))()
-local themeRegistry = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/theme_registry.lua"))()
+local verifiedFile = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/verified_file.lua"))()
+local themeRegistry = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/theme_registry.lua"))(verifiedFile)
 
 --- User layouts live beside WIDGETS/, so a widget update leaves them alone.
 local function testUserLayoutPath()
@@ -132,6 +133,7 @@ local function fakeCard(files, folders)
     end
     ops.mkdir = function(folder)
         folders[folder] = folders[folder] or {}
+        return true
     end
     return ops
 end
