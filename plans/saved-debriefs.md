@@ -200,9 +200,7 @@ Each phase leaves AeroGrid working and ends with its tests, `make format`,
 
 ### Saving
 
-6. **Storage groundwork.** Add `verified_file.ensureFolder`, ID reservation
-   in `model_settings_sidecar.lua`, and file-name helpers. Test unset clock,
-   name clashes, `-10` after `-9`, and ignored names and folders.
+6. **Storage groundwork.** Done in #280.
 7. **Save on flight end.** Add the coordinator, temporary file, verify and
    rename, progress, and failure notice. Test save-before-publish, model
    ownership and adoption, failure fallback and temporary-file cleanup, model
