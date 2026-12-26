@@ -36,9 +36,9 @@ local function durationText(host, ticks)
     return host.servicesModule.clockText(math.max(0, (ticks or 0) // 100))
 end
 
---- "Nov 17, 14:24", or nil when the radio clock looks unset.
+--- "Nov 17, 14:24", or nil without a start time.
 function view.dateText(started)
-    if type(started) ~= "table" or type(started.year) ~= "number" or started.year < 2024 then
+    if type(started) ~= "table" then
         return nil
     end
     local month = MONTHS[started.mon]

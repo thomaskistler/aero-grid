@@ -32,6 +32,7 @@
 ---@field yaml table
 ---@field layoutValidator table
 ---@field layoutStore table
+---@field verifiedFile table? The script's shared verified_file module.
 ---@field panelHost table
 ---@field themeBuilder table
 ---@field primitives table
@@ -190,10 +191,21 @@ local function loadYamlParser(base)
     return module
 end
 
+--- One verified_file copy for the whole script: theme registry, layout stores
+--- and model settings share it.
+local sharedVerifiedFile
+local verifiedFileChunk = type(loadScript) == "function" and loadScript(WIDGET_PATH .. "lib/verified_file.lua") or nil
+if verifiedFileChunk then
+    local ok, module = pcall(verifiedFileChunk)
+    if ok and type(module) == "table" then
+        sharedVerifiedFile = module
+    end
+end
+
 local themeRegistry
 local themeRegistryChunk = type(loadScript) == "function" and loadScript(WIDGET_PATH .. "lib/theme_registry.lua") or nil
 if themeRegistryChunk then
-    local ok, module = pcall(themeRegistryChunk)
+    local ok, module = pcall(themeRegistryChunk, sharedVerifiedFile)
     if ok and type(module) == "table" then
         themeRegistry = module
     end
@@ -808,6 +820,7 @@ local function advanceModelSettings(context)
                     return filename
                 end,
                 flightConfig = context.flightConfig,
+                verifiedFile = context.verifiedFile,
                 getOutput = context.serviceRuntime.env.getOutput,
             })
         end)
@@ -872,7 +885,9 @@ initialize = function(context)
         context.layoutValidator = runtimeModule("lib/layout.lua", function()
             return loadModule(path, "lib/debrief_config.lua")
         end)
-        context.layoutStore = runtimeModule("lib/layout_store.lua")
+        sharedVerifiedFile = sharedVerifiedFile or runtimeModule("lib/verified_file.lua")
+        context.verifiedFile = sharedVerifiedFile
+        context.layoutStore = runtimeModule("lib/layout_store.lua", sharedVerifiedFile)
         context.flightConfig = runtimeModule("lib/flight_config.lua")
         context.armedConfig = runtimeModule("lib/armed_service.lua")
         context.aeroMenuModule = runtimeModule("lib/aerogrid_menu.lua")
@@ -1865,6 +1880,7 @@ local function pumpFlight(task, now, granted)
                     return owner:identity()
                 end,
                 flightConfig = context.flightConfig,
+                verifiedFile = context.verifiedFile,
                 armedConfig = owner.modules.armed,
                 getOutput = owner.env.getOutput,
                 setOutput = owner.env.setOutput,
