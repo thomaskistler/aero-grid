@@ -15,6 +15,14 @@ local function radioOperation(operation)
     end
 end
 
+--- SD-card root that holds the widget directory.
+--- `/WIDGETS/AeroGrid/` yields `/`; any other location yields the widget
+--- directory itself, which keeps test copies self-contained.
+function verifiedFile.sdRoot(widgetPath)
+    local base = string.sub(widgetPath, -1) == "/" and widgetPath or widgetPath .. "/"
+    return string.match(base, "^(.*/)WIDGETS/[^/]+/$") or base
+end
+
 function verifiedFile.operations(fileOps)
     return fileOps
         or {
@@ -25,8 +33,27 @@ function verifiedFile.operations(fileOps)
             rename = radioOperation(_G.rename) or (os and os.rename),
             remove = radioOperation(_G.del) or (os and os.remove),
             stat = fstat,
-            mkdir = _G.mkdir,
+            mkdir = radioOperation(_G.mkdir),
         }
+end
+
+--- Create each missing folder of `path`, stopping at the first failed mkdir.
+function verifiedFile.ensureFolder(path, fileOps)
+    local operations = verifiedFile.operations(fileOps)
+    if type(operations.mkdir) ~= "function" or type(operations.stat) ~= "function" then
+        return false, "file operation unavailable: mkdir"
+    end
+    local parent = string.sub(path, 1, 1) == "/" and "/" or ""
+    for segment in string.gmatch(path, "[^/]+") do
+        parent = parent .. ((parent == "" or parent == "/") and "" or "/") .. segment
+        if not operations.stat(parent) then
+            local made, makeError = operations.mkdir(parent)
+            if not made then
+                return false, makeError or ("cannot create folder: " .. parent)
+            end
+        end
+    end
+    return true
 end
 
 function verifiedFile.read(filename, fileOps)
@@ -57,12 +84,9 @@ function verifiedFile.write(filename, serialized, fileOps, guard, preserveBackup
         end
     end
     if type(operations.mkdir) == "function" then
-        local parent = string.sub(filename, 1, 1) == "/" and "/" or ""
-        for segment in string.gmatch(string.match(filename, "^(.*)/[^/]*$") or "", "[^/]+") do
-            parent = parent .. ((parent == "" or parent == "/") and "" or "/") .. segment
-            if not operations.stat(parent) then
-                operations.mkdir(parent)
-            end
+        local made, folderError = verifiedFile.ensureFolder(string.match(filename, "^(.*)/[^/]*$") or "", operations)
+        if not made then
+            return false, folderError, filename
         end
     end
     local temporary, backup = filename .. ".tmp", filename .. ".bak"

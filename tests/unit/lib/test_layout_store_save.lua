@@ -374,7 +374,19 @@ local function testRadioFileOperations()
     end
     saved, saveError = layoutStore.save("/widget", "radio", makeDocument("third"), yaml, layout, grid)
     assert(not saved and string.find(saveError, "filesystem error 7", 1, true))
+    -- A failed mkdir stops the save before the temporary file is opened.
+    local originalMkdir, open, opened = mkdir, operations.open, false
+    mkdir = function()
+        return 7
+    end
+    operations.open = function(name, mode)
+        opened = opened or string.find(name, "%.tmp$") ~= nil
+        return open(name, mode)
+    end
+    saved, saveError = layoutStore.save("/widget", "fresh", makeDocument("fresh"), yaml, layout, grid)
+    assert(not saved and string.find(saveError, "filesystem error 7", 1, true) and not opened)
     io, os, fstat, rename, del = originalIo, originalOs, originalStat, originalRename, originalDelete
+    mkdir, operations.open = originalMkdir, open
 end
 
 local function testTemporaryMismatch()

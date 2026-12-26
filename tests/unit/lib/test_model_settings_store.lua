@@ -7,7 +7,7 @@ local writer = assert(loadfile(base .. "/lib/verified_file.lua"))()
 local config = assert(loadfile(base .. "/lib/flight_config.lua"))()
 local yaml = assert(loadfile(base .. "/lib/yaml.lua"))()
 local memory = assert(loadfile(root .. "/tests/support/memory_files.lua"))()
-local sidecar = assert(loadfile(base .. "/lib/model_settings_sidecar.lua"))()
+local sidecar = assert(loadfile(base .. "/lib/model_settings_sidecar.lua"))(writer)
 
 local function fixture()
     local files, operations = memory()
@@ -433,14 +433,16 @@ do
     state.channel.name = ""
     files[path("AGUSED")] = "occupied"
     files[path("AGBAK1") .. ".bak"] = "occupied"
-    local candidates = { "AGUSED", "AGBAK1", "AGFREE" }
+    -- An ID with a debrief folder stays reserved: its flights belong to another model.
+    files["/AEROGRID/debriefs/AGDEBR"] = ""
+    local candidates = { "AGUSED", "AGBAK1", "AGDEBR", "AGFREE" }
     local index = 0
     state.generate = function()
         index = index + 1
         return candidates[index]
     end
     assert(store:save("plane.yml", 0, config.defaults()))
-    assert(state.channel.name == "AGFREE" and index == 3)
+    assert(state.channel.name == "AGFREE" and index == 4)
     state.channel.name = ""
     state.generate = function()
         return "../bad"

@@ -142,7 +142,8 @@ local function civilFromDays(days)
 end
 
 --- The clock reading `age` seconds before `now`, a getDateTime() table.
----@return table? date year, mon, day, hour, min, sec; nil without a clock.
+---@return table? date year, mon, day, hour, min, sec; nil without a clock or
+--- when the clock looks unset (a year before 2024).
 function debrief.dateBefore(now, age)
     if type(now) ~= "table" or type(now.year) ~= "number" then
         return nil
@@ -151,6 +152,9 @@ function debrief.dateBefore(now, age)
     local days = daysFromCivil(now.year, now.mon or 1, now.day or 1) + seconds // 86400
     seconds = seconds % 86400
     local year, month, day = civilFromDays(days)
+    if year < 2024 then
+        return nil
+    end
     return {
         year = year,
         mon = month,

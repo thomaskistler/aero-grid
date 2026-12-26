@@ -2,27 +2,33 @@
 
 --- Stable names and paths for built-in and user-installed themes.
 local registry = {}
+local verifiedFile = ...
 
 local function directory(path)
     return string.sub(path, -1) == "/" and path or path .. "/"
 end
 
+local function module(ops, key, widgetPath, name)
+    local loaded = ops and key and ops[key]
+    if not loaded then
+        loaded = assert(loadScript(directory(widgetPath) .. "lib/" .. name .. ".lua"))()
+    end
+    return loaded
+end
+
 local function sdRoot(widgetPath)
-    local base = directory(widgetPath)
-    return string.match(base, "^(.*/)WIDGETS/[^/]+/$") or base
+    verifiedFile = verifiedFile or module(nil, nil, widgetPath, "verified_file")
+    return verifiedFile.sdRoot(widgetPath)
 end
 
 function registry.load(widgetPath, ops)
-    local nameRegistry = ops and ops.nameRegistry
-    if not nameRegistry then
-        local chunk = assert(loadScript(directory(widgetPath) .. "lib/name_registry.lua"))
-        nameRegistry = chunk()
-    end
+    local nameRegistry = module(ops, "nameRegistry", widgetPath, "name_registry")
     local base = directory(widgetPath)
+    local root = sdRoot(base)
     return nameRegistry.load(
         base .. "themes",
-        sdRoot(base) .. "AEROGRID/themes",
-        sdRoot(base) .. "AEROGRID/theme-registry.txt",
+        root .. "AEROGRID/themes",
+        root .. "AEROGRID/theme-registry.txt",
         ".yml",
         { "modern-dark", "modern-light" },
         ops
