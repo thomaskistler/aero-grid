@@ -8,7 +8,9 @@
 local view = {
     TOP = 4,
     GUTTER = 4,
-    PAINT_COST = 250,
+    PAINT_COST = 100,
+    -- Fixed cost of one paintTraces call: series setup and its last line.
+    TRACE_CALL_COST = 200,
     SHADE_COST = 300,
     SCAN_COST = 15,
     LINES_COST = 4000,
@@ -250,8 +252,9 @@ function view.new(host, result)
         + host.themeBuilder.fontHeight(MIDSIZE)
         + host.themeBuilder.fontHeight(TINSIZE)
     local headerHeight = (zone.h + view.GUTTER) // 4 - view.GUTTER
+    local frame
     for _ = 1, 2 do
-        local frame = host.themeBuilder.frame(
+        frame = host.themeBuilder.frame(
             host.theme,
             { w = zone.w, h = headerHeight },
             { label = SMLSIZE, badge = SMLSIZE }
@@ -261,6 +264,22 @@ function view.new(host, result)
             break
         end
         headerHeight = required
+    end
+    if result.saveError then
+        local width = zone.w - frame.padRight - frame.pad
+        local measure = host.themeBuilder.measureText
+        local line, lines = "", {}
+        for word in string.gmatch("Not saved: " .. result.saveError, "%S+") do
+            local nextLine = line == "" and word or line .. " " .. word
+            if line ~= "" and measure(TINSIZE, nextLine) > width then
+                lines[#lines + 1], line = line, word
+            else
+                line = nextLine
+            end
+        end
+        lines[#lines + 1] = line
+        state.saveNotice = lines
+        headerHeight = headerHeight + #lines * host.themeBuilder.fontHeight(TINSIZE)
     end
     state.items, state.headerHeight, state.total = view.layout(result.tiles, zone, host.grid, headerHeight)
     state.stops = view.stops(state.items, barHeight)
@@ -349,6 +368,22 @@ local function buildHeader(host, state, parent)
         font = TINSIZE,
         color = color.textMuted,
     })
+    if state.saveNotice then
+        local noticeWidth = w - frame.padRight - x
+        local rowHeight = fontHeight(TINSIZE)
+        local noticeY = y + fontHeight(SMLSIZE) + fontHeight(MIDSIZE)
+        for index, line in ipairs(state.saveNotice) do
+            host.primitives.label(box, theme, {
+                x = x,
+                y = noticeY + index * rowHeight,
+                w = noticeWidth,
+                text = measure(TINSIZE, line) <= noticeWidth and line
+                    or host.themeBuilder.fitHeading(line, noticeWidth, TINSIZE, TINSIZE),
+                font = TINSIZE,
+                color = color.amber,
+            })
+        end
+    end
 end
 
 --- One segment per scroll stop, in a box above the scrolling sheet. They stay
@@ -773,12 +808,12 @@ function view.advance(host, allowance)
         end
     end
     for _, item in ipairs(state.items) do
-        if allowance < view.PAINT_COST then
+        if allowance < view.TRACE_CALL_COST + view.PAINT_COST then
             return
         end
         if not item.complete then
-            local painted, complete = item.renderer:paintSlots(allowance // view.PAINT_COST, 1, true)
-            allowance = allowance - painted * view.PAINT_COST
+            local painted, complete = item.renderer:paintTraces((allowance - view.TRACE_CALL_COST) // view.PAINT_COST)
+            allowance = allowance - painted * view.PAINT_COST - view.TRACE_CALL_COST
             item.complete = complete
         end
     end
@@ -1029,14 +1064,14 @@ function view.pillFit(host, fullscreen, width, height, shown, progress)
 end
 
 --- Keep the latest debrief discoverable in a full-width bottom bar.
-function view.pill(host, fullscreen)
+function view.pill(host, fullscreen, progress)
     local zone, layer, pill = host.zone, host.pillLayer, host.debriefPill
     if not pill then
         pill = {}
         host.debriefPill = pill
     end
     local shown = host.debrief and host.debrief.shown or false
-    local progress = host.debrief and view.progress(host.debrief)
+    progress = progress or host.debrief and view.progress(host.debrief)
     pill.fullscreen, pill.w, pill.h, pill.shown, pill.progress = fullscreen, zone.w, zone.h, shown, progress
     local text, w, h
     if fullscreen ~= nil and layer then
@@ -1048,6 +1083,9 @@ function view.pill(host, fullscreen)
             lvgl.hide(host.debriefOverlay)
         end
         return
+    end
+    if not host.debrief or not host.debrief.ui then
+        host.debriefOverlay:set({ y = zone.h - h, h = h })
     end
     local ui = pill.ui
     if ui and ui.builtFullscreen and not fullscreen then

@@ -381,17 +381,38 @@ end
 ---@return string[] errors
 ---@return string[] warnings
 function layout.validateDebrief(header)
+    local validation = layout.beginDebrief(header)
+    while not layout.stepDebrief(validation) do
+    end
+    return validation.errors, validation.warnings
+end
+
+--- Start validating a header's debrief section one tile per step.
+---@param header table
+function layout.beginDebrief(header)
     if header.debrief == nil then
-        return {}, {}
+        return { errors = {}, warnings = {} }
     end
     local module, loadError = layout.debrief()
     if not module then
         header.debrief = nil
-        return { "debrief: " .. tostring(loadError) }, {}
+        return { errors = { "debrief: " .. tostring(loadError) }, warnings = {} }
     end
-    local normalized, errors, warnings = module.validate(header.debrief)
-    header.debrief = normalized
-    return errors, warnings
+    return { header = header, module = module, job = module.beginValidate(header.debrief) }
+end
+
+--- Validate one tile. Returns true, errors and warnings once the header's
+--- section is normalized, or false while tiles remain.
+function layout.stepDebrief(validation)
+    if validation.module then
+        local done, normalized, errors, warnings = validation.module.stepValidate(validation.job)
+        if not done then
+            return false
+        end
+        validation.header.debrief, validation.module = normalized, nil
+        validation.errors, validation.warnings = errors, warnings
+    end
+    return true, validation.errors, validation.warnings
 end
 
 --- Validate one panel against the grid and the entries already accepted.

@@ -51,6 +51,9 @@ function storeModule.new(widgetPath, yaml, env, fileOps)
         generateId = env.generateId,
     }, writer, operations)
     local instance = { counter = counter, operations = operations }
+    function instance:debriefId()
+        return backend:debriefId()
+    end
     local function identity(filename)
         local current
         if env.modelFilename then
@@ -282,14 +285,15 @@ function storeModule.new(widgetPath, yaml, env, fileOps)
             end
             return true
         end
-        local saved, saveError = backend:write(filename, prepared.serialized, prepared.info, guard)
+        local saved, id = backend:write(filename, prepared.serialized, prepared.info, guard)
         if not saved then
-            return false, saveError
+            return false, id
         end
         local matches, identityError = identity(filename)
         if not matches then
             return false, identityError
         end
+        self.committedId = id
         return true, copy(prepared.document)
     end
     local function protected(step, ...)
@@ -371,6 +375,7 @@ function storeModule.new(widgetPath, yaml, env, fileOps)
             return false, info
         end
         if not info.foreign then
+            self.committedId = not info.missing and info.token or nil
             return true, document
         end
         if expectedInfo then
