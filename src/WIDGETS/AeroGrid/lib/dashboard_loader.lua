@@ -705,14 +705,6 @@ function module.new(dependencies)
             if not context.legacyFlight.armed and validArmName(context.session.armSource) then
                 context.legacyFlight.armed = context.session.armSource
             end
-            -- A bad debrief must not cost the dashboard; keep its valid tiles.
-            local debriefErrors, debriefWarnings = context.layoutValidator.validateDebrief(validated)
-            for _, message in ipairs(debriefErrors) do
-                addNotice(context, "warning", message)
-            end
-            for _, message in ipairs(debriefWarnings) do
-                addNotice(context, "warning", message)
-            end
             context.document = validated
             if context.layoutSourceVersion < context.layoutValidator.VERSION then
                 addNotice(
@@ -726,6 +718,27 @@ function module.new(dependencies)
                 )
             end
             context.glassWork = nil
+            context.stage = validated.debrief ~= nil and "debrief-validate"
+                or context.radioBackground and "glass"
+                or "services"
+            return true
+        end
+
+        if stage == "debrief-validate" then
+            -- Keep valid tiles without validating the whole debrief in one callback.
+            local validator = context.layoutValidator
+            context.debriefValidation = context.debriefValidation or validator.beginDebrief(context.document)
+            local done, errors, warnings = validator.stepDebrief(context.debriefValidation)
+            if not done then
+                return true
+            end
+            for _, message in ipairs(errors) do
+                addNotice(context, "warning", message)
+            end
+            for _, message in ipairs(warnings) do
+                addNotice(context, "warning", message)
+            end
+            context.debriefValidation = nil
             context.stage = context.radioBackground and "glass" or "services"
             return true
         end
@@ -1028,6 +1041,7 @@ function module.new(dependencies)
         context.pendingIndex = nil
         context.loadConfigured = nil
         context.debriefJob = nil
+        context.debriefValidation = nil
         context.debriefDerivePending = nil
         context.debriefGenerated = nil
         context.derivedDebrief = nil

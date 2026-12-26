@@ -26,7 +26,7 @@ function pauses:recordingBreak(_, index)
     return self.stamps[index]
 end
 
-function debrief.new(env, support, runtime)
+function debrief.new(env, support, runtime, submit)
     return setmetatable({
         id = "debrief",
         revision = 0,
@@ -37,6 +37,7 @@ function debrief.new(env, support, runtime)
         env = env,
         support = support,
         runtime = runtime,
+        submit = submit,
     }, debrief)
 end
 
@@ -79,6 +80,9 @@ function debrief:configure(section, widths)
     self.history, self.session, self.count = history, nil, 0
     if not history or not section then
         self.latest = nil
+        if self.saving then
+            self.saving.result = nil
+        end
         if history then
             history:releaseDebrief()
         end
@@ -99,6 +103,9 @@ function debrief:configure(section, widths)
         -- Save keeps the cursor, so a finished flight is still captured.
         if session ~= attached then
             self.handled, self.armSeen = settled(history, session), nil
+            if self.saving then
+                self.saving.result = nil
+            end
         end
         self.session = session
         -- A capture a Save interrupted starts over with the saved debrief.
@@ -113,8 +120,16 @@ function debrief:result()
     return self.latest
 end
 
+function debrief:saveProgress()
+    local saving = self.saving
+    return saving and saving.result and saving.job.progress // 5 * 5 or nil
+end
+
 function debrief:resetSession()
     self.latest, self.job, self.armSeen = nil, nil, nil
+    if self.saving then
+        self.saving.result = nil
+    end
     -- Flights the history has not reset yet are never captured.
     self.handled = self.session and settled(self.history, self.session) or 0
 end
@@ -520,7 +535,7 @@ local function capture(self, slots, used)
             if not nextSeries(self, job) then
                 self.job = nil
                 local header = job.header
-                self.latest = {
+                local result = {
                     duration = job.finish - job.start,
                     tiles = reported(job.tiles),
                     marks = job.marks,
@@ -529,6 +544,12 @@ local function capture(self, slots, used)
                     model = header.model,
                     started = header.started,
                 }
+                if self.submit then
+                    self.latest = nil
+                    self.saving = { result = result, job = self.submit(result) }
+                else
+                    self.latest = result
+                end
                 break
             end
         elseif work(self, job, series) then
@@ -561,11 +582,28 @@ function debrief:update(now, slots)
                 end
                 if not flying then
                     self.latest, self.job, self.handled = nil, nil, math.max(self.handled, last)
+                    if self.saving then
+                        self.saving.result = nil
+                    end
                 end
             end
         end
     end
     self.armSeen = acknowledged
+    local saving = self.saving
+    if saving then
+        if not saving.job.done then
+            self.due = now + 1
+            return 1
+        end
+        self.saving = nil
+        if saving.result and not saving.job.cancelled then
+            saving.result.saveAttempted, saving.result.saveError = true, saving.job.error
+            self.latest = saving.result
+        end
+        self.due = now + 1
+        return 1
+    end
     local job = self.job
     if job and job.index > session.flightLast then
         self.job, job = nil, nil

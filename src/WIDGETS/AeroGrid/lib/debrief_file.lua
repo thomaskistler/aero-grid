@@ -6,7 +6,7 @@ local MAX_SIZE, CHUNK, SHOWN, MAX_COLUMNS, TOP = 1024 * 1024, 256, 800, 4096, 65
 local MAGIC, VERSION = "AGDB", 1
 -- Measured Lua instructions per unit of work, so steps stay near their
 -- allowance. A step starts no unit with less than FLOOR left.
-local BYTE_COST, SLOT_COST, LEVEL_COST, WRITE_COST, READ_COST, IO_COST, FLOOR = 4, 10, 13, 300, 450, 500, 500
+local BYTE_COST, SLOT_COST, LEVEL_COST, WRITE_COST, READ_COST, IO_COST, FLOOR = 3, 10, 13, 240, 450, 320, 500
 local EMPTY_RUN = 64
 local STATISTICS = { [0] = "min", "max", "avg", "delta" }
 local ACCENTS = { "cyan", "green", "amber", "orange" }
@@ -156,6 +156,9 @@ local build = {}
 function build.HEAD(job, put)
     local result = job.result
     local started = result.started or {}
+    if type(started.year) == "number" and started.year < 2024 then
+        started = {}
+    end
     local year, month, day = started.year or 0, started.mon or 0, started.day or 0
     local hour, minute, second = started.hour or 0, started.min or 0, started.sec or 0
     local duration, flight = result.duration, result.flight or -1
@@ -444,7 +447,7 @@ function decoder:text()
     return self:bytes(self:get("<B"))
 end
 
-local function verify(job, allowance)
+local function verifyChunk(job, allowance)
     local bytes = job:fetch(sliceSize(allowance))
     if #bytes > 0 then
         check(#bytes <= MAX_SIZE - job.size, "file exceeds 1 MB")
@@ -469,12 +472,37 @@ local function verify(job, allowance)
     local tag, length, declared, a, b = unpack("<c4I4I4I2I2", job.tail)
     check(tag == "END " and length == 8, "file does not end with END")
     check(declared == job.size and a == job.a and b == job.b, "file length or checksum")
+    job.verified = true
+    return IO_COST
+end
+
+local function verify(job, allowance)
+    local cost = verifyChunk(job, allowance)
+    if not job.verified then
+        return cost
+    end
     local ok, message = job.rewind()
     check(ok, message or "could not reread debrief", "Read failed")
-    job.total, job.size, job.buffer, job.offset, job.verified = job.size, 0, "", 1, true
+    job.total, job.size, job.buffer, job.offset = job.size, 0, "", 1
     job.fetched = 0
     job:take(8)
-    return IO_COST
+    return cost
+end
+
+local function verifyStep(job, allowance)
+    local spent = 0
+    repeat
+        spent = spent + verifyChunk(job, allowance - spent)
+    until job.verified or allowance - spent < FLOOR
+    return job.verified or false
+end
+
+function file.verifier(read)
+    local job = setmetatable({ read = read, a = 1, b = 0, size = 0, head = "", tail = "" }, decoder)
+    function job:step(allowance)
+        return run(self, "Damaged", verifyStep, allowance)
+    end
+    return job
 end
 
 local parse = {}
