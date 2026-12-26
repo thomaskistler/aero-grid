@@ -7,6 +7,8 @@ local fixture = assert(loadfile(root .. "/tests/support/widget_fixture.lua"))(ro
 fixture.reset()
 fixture.lvglMock.setAppMode(true)
 fixture.lvglMock.setFullScreen(true)
+fixture.radio.fields.ch3 = { id = 306, name = "ch3" }
+fixture.radio.values[306] = 0
 
 -- A full callback: 32 slots of 500 instructions plus the host's base cost.
 local LIMIT = 17000
@@ -40,7 +42,6 @@ end
 local file = assert(fixture.hostIo.open(fixture.path .. "layouts/dense-life.yaml", "w"))
 file:write(layout())
 file:close()
-
 local definition = fixture.module("main.lua")
 local phase, phases, over, worst, failures = "load", { "load" }, {}, {}, {}
 local REPORT, TRACE = os.getenv("AEROGRID_LIFECYCLE_REPORT"), os.getenv("AEROGRID_LIFECYCLE_TRACE")
@@ -249,6 +250,55 @@ run("derive", function()
     return not context.debriefDerivePending
 end, 100)
 check(document.debrief ~= nil and #context.errors == 0, "the next document derives a debrief")
+
+local flightConfig = fixture.module("lib/flight_config.lua")
+fixture.modelSettings({
+    armed = "L01",
+    flightCount = 0,
+    flight = flightConfig.resolve({ minFlightDuration = 1, disarmDuration = 1, countSource = "gv9" }),
+})
+local owner = context.flightBroker
+local settings, info = owner.store:load(owner.filename)
+assert(settings, info)
+owner:setDocument(settings, info.token)
+run("flight configure", function()
+    return not context.stage
+        and not context.reloadState
+        and not context.modelArmingReload
+        and not context.debriefDerivePending
+        and owner.state.status == "ready"
+        and not owner.readyAfterDisarm
+end, 500)
+local recorder = assert(context.serviceRuntime.byId.debrief)
+fixture.radio.logicalSwitches[1] = true
+run("flight start", function()
+    return context.flightBroker.state.active
+end, 200)
+local samples = 0
+run("flight recording", function()
+    samples = samples + 1
+    fixture.radio.values[106] = samples % 80
+    return samples > 80
+end, 100)
+fixture.radio.logicalSwitches[1], fixture.radio.rssi = false, 0
+run("capture before save", function()
+    return recorder.saving ~= nil
+end, 500)
+local save = recorder.saving.job
+local sawSaving = false
+local finishedPaint = countRuns()
+run("debrief save", function()
+    assert(not recorder:result() or save.done, "the debrief was published before the save settled")
+    if not save.done and context.debriefPill and context.debriefPill.progress then
+        sawSaving = true
+    end
+    return recorder:result() ~= nil and context.debriefPill and context.debriefPill.progress == nil
+end, 1500)
+local result = assert(recorder:result())
+assert(save.done and not result.saveError, result.saveError)
+assert(sawSaving, "the pill shows progress while the debrief saves")
+assert(fstat(save.filename) and not fstat(save.filename .. ".tmp"), "the completed archive alone is on the card")
+assert(finishedPaint() > 0, "all dense panels refresh while the save and pill complete")
 
 local summary = {}
 for _, name in ipairs(phases) do

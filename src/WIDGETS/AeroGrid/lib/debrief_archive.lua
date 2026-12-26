@@ -7,7 +7,7 @@ local STAMP = "(%d%d%d%d%-%d%d%-%d%d%-%d%d%d%d%d%d)"
 
 --- The flight's start, or all zeros without one (debrief.dateBefore leaves an unset clock out).
 function archive.stamp(started)
-    if type(started) ~= "table" then
+    if type(started) ~= "table" or type(started.year) ~= "number" or started.year < 2024 then
         return "0000-00-00-000000"
     end
     return string.format(
@@ -21,12 +21,16 @@ function archive.stamp(started)
     )
 end
 
+function archive.name(stamp, n)
+    return stamp .. (n == 1 and "" or "-" .. n) .. ".bin"
+end
+
 --- The first name in `folder` that `stat` doesn't find.
 function archive.freeName(folder, started, stat)
     local base = archive.stamp(started)
-    local name, n = base .. ".bin", 2
+    local name, n = archive.name(base, 1), 2
     while stat(folder .. "/" .. name) do
-        name, n = base .. "-" .. n .. ".bin", n + 1
+        name, n = archive.name(base, n), n + 1
     end
     return name
 end

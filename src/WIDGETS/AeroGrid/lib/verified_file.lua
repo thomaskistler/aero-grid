@@ -75,13 +75,21 @@ function verifiedFile.read(filename, fileOps)
     return content
 end
 
+--- The name of the first file operation a verified write needs but lacks.
+function verifiedFile.missing(operations)
+    for _, name in ipairs({ "open", "read", "write", "close", "rename", "remove", "stat" }) do
+        if type(operations[name]) ~= "function" then
+            return name
+        end
+    end
+end
+
 --- The guard is checked after readback and immediately before installing.
 function verifiedFile.write(filename, serialized, fileOps, guard, preserveBackup)
     local operations = verifiedFile.operations(fileOps)
-    for _, name in ipairs({ "open", "read", "write", "close", "rename", "remove", "stat" }) do
-        if type(operations[name]) ~= "function" then
-            return false, "file operation unavailable: " .. name, filename
-        end
+    local missing = verifiedFile.missing(operations)
+    if missing then
+        return false, "file operation unavailable: " .. missing, filename
     end
     if type(operations.mkdir) == "function" then
         local made, folderError = verifiedFile.ensureFolder(string.match(filename, "^(.*)/[^/]*$") or "", operations)

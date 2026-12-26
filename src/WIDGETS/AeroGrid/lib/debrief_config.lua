@@ -204,27 +204,47 @@ function debrief.validateHeader(value)
     return result, errors, warnings
 end
 
-function debrief.validate(value)
+function debrief.beginValidate(value)
     local result, errors, warnings = debrief.validateHeader(value)
-    if not result or value.tiles == nil or not isSequence(value.tiles) then
-        return result, errors, warnings
-    end
-    for index, entry in ipairs(value.tiles) do
-        if #result.tiles == debrief.MAX_TILES then
-            errors[#errors + 1] = "debrief has more than " .. debrief.MAX_TILES .. " tiles; the rest were dropped"
-            break
-        end
-        local tile, tileErrors, tileWarnings = debrief.validateTile(entry, result.size)
-        for _, message in ipairs(tileErrors) do
-            errors[#errors + 1] = "debrief tile " .. index .. ": " .. message
-        end
+    return {
+        result = result,
+        errors = errors,
+        warnings = warnings,
+        tiles = result and isSequence(value.tiles) and value.tiles or {},
+        index = 1,
+    }
+end
 
-        for _, message in ipairs(tileWarnings) do
-            warnings[#warnings + 1] = "debrief tile " .. index .. ": " .. message
-        end
-        result.tiles[#result.tiles + 1] = tile
+function debrief.stepValidate(job)
+    local index, result, errors, warnings = job.index, job.result, job.errors, job.warnings
+    local entry = job.tiles[index]
+    if entry == nil then
+        return true, result, errors, warnings
     end
-    return result, errors, warnings
+    if #result.tiles == debrief.MAX_TILES then
+        errors[#errors + 1] = "debrief has more than " .. debrief.MAX_TILES .. " tiles; the rest were dropped"
+        return true, result, errors, warnings
+    end
+    local tile, tileErrors, tileWarnings = debrief.validateTile(entry, result.size)
+    for _, message in ipairs(tileErrors) do
+        errors[#errors + 1] = "debrief tile " .. index .. ": " .. message
+    end
+    for _, message in ipairs(tileWarnings) do
+        warnings[#warnings + 1] = "debrief tile " .. index .. ": " .. message
+    end
+    result.tiles[#result.tiles + 1] = tile
+    job.index = index + 1
+    return false
+end
+
+function debrief.validate(value)
+    local job = debrief.beginValidate(value)
+    while true do
+        local done, result, errors, warnings = debrief.stepValidate(job)
+        if done then
+            return result, errors, warnings
+        end
+    end
 end
 
 function debrief.setEnabled(section, enabled)

@@ -49,7 +49,7 @@
 ---@field errorLabel? any
 ---@field page any Container holding one generation of the dashboard.
 ---@field reloadState? "clear"|"rebuild"
----@field stage? "theme-read"|"theme-validate"|"read"|"tokenize"|"header"|"header-migrate"|"header-finalize"|"glass"|"services"|"panels"|"panel-migrate"|"panel-validate"|"panel-build"|"load-complete" Staged loader position.
+---@field stage? "theme-read"|"theme-validate"|"read"|"tokenize"|"header"|"header-migrate"|"header-finalize"|"debrief-validate"|"glass"|"services"|"panels"|"panel-migrate"|"panel-validate"|"panel-build"|"load-complete" Staged loader position.
 ---@field foreground? boolean Whether the latest callback was visible.
 ---@field firstRefreshUntil? integer Bounded foreground priority until a regular panel refresh.
 ---@field servicesModule? table Loaded lib/services.lua registry module.
@@ -336,6 +336,30 @@ local function loadModule(base, relative, ...)
     end
 
     return module
+end
+
+local function submitDebrief(host, result)
+    local owner = host.flightFactory.broker
+    if not owner then
+        return { done = true, progress = 0, error = "Cannot identify the model for this flight." }
+    end
+    if not owner.debriefSaves then
+        local path, columns = host.path, host.chartColumns
+        local ok, coordinator = pcall(function()
+            local archive = assert(loadModule(path, "lib/debrief_archive.lua"))
+            local sidecar = assert(loadModule(path, "lib/model_settings_sidecar.lua", host.verifiedFile))
+            local saver = assert(loadModule(path, "lib/debrief_save.lua", archive, host.verifiedFile, sidecar))
+            return saver.new(owner, path, function()
+                local view = assert(loadModule(path, "lib/debrief_view.lua"))
+                return loadModule(path, "lib/debrief_file.lua", columns, view.range)
+            end)
+        end)
+        if not ok then
+            return { done = true, progress = 0, error = tostring(coordinator) }
+        end
+        owner.debriefSaves = coordinator
+    end
+    return owner.debriefSaves:submit(host.layoutName, result)
 end
 
 local ERROR_LOG_LIMIT = 64
@@ -971,7 +995,9 @@ initialize = function(context)
                 local module, moduleError = loadModule(host.path, "lib/debrief_service.lua")
                 local ok, instance = false, moduleError
                 if module then
-                    ok, instance = pcall(module.new, registry.env, host.servicesModule, registry)
+                    ok, instance = pcall(module.new, registry.env, host.servicesModule, registry, function(result)
+                        return submitDebrief(host, result)
+                    end)
                 end
                 if not ok then
                     addError(host, "debrief: " .. tostring(instance))
@@ -1199,10 +1225,32 @@ local function translate(name)
 end
 
 --- The latest flight debrief, or nil.
-local function debriefResult(context)
+local function debriefRecorder(context)
     local runtime = context.serviceRuntime
-    local service = runtime and runtime.byId and runtime.byId.debrief
+    return runtime and runtime.byId and runtime.byId.debrief
+end
+
+local function debriefResult(context)
+    local service = debriefRecorder(context)
     return service and service:result() or nil
+end
+
+local function debriefProgress(context)
+    local state, service = context.debrief, debriefRecorder(context)
+    local progress = service and service.saveProgress and service:saveProgress()
+    if progress then
+        return progress
+    end
+    local result = service and service:result()
+    if state then
+        progress = context.debriefModule.progress(state)
+        if progress and result and result.saveAttempted then
+            return 75 + progress // 4
+        end
+        return progress
+    elseif result and result.saveAttempted then
+        return 75
+    end
 end
 
 local function debriefShown(context)
@@ -1225,19 +1273,28 @@ local function debriefPillWanted(context)
         or context.modelSettingsUi
         or context.logViewer
         or context.locationDetails
-        or not context.debrief
-        or context.debrief.stale
-        or context.debrief.result ~= debriefResult(context)
-        or context.debriefFailure == context.debrief.result
+        or context.debriefCleared
     then
         return nil
     end
-    return isFullScreen()
+    local state, result = context.debrief, debriefResult(context)
+    if state then
+        if not state.stale and state.result == result and context.debriefFailure ~= result then
+            return isFullScreen()
+        end
+    else
+        local service = debriefRecorder(context)
+        if service and service.saveProgress and service:saveProgress() then
+            return isFullScreen()
+        elseif result and result.saveAttempted and context.debriefFailure ~= result then
+            return isFullScreen()
+        end
+    end
 end
 
 local function debriefPillStale(context)
     local pill = context.debriefPill
-    if not pill and not context.debrief then
+    if not pill and not context.debrief and not debriefRecorder(context) then
         return false
     end
     local wanted, zone = debriefPillWanted(context), context.zone
@@ -1249,7 +1306,7 @@ local function debriefPillStale(context)
         or pill.w ~= zone.w
         or pill.h ~= zone.h
         or pill.shown ~= debriefShown(context)
-        or pill.progress ~= context.debriefModule.progress(context.debrief)
+        or pill.progress ~= debriefProgress(context)
 end
 
 local function debriefFailed(context, message)
@@ -1903,7 +1960,10 @@ local function pumpFlight(task, now, granted)
             document, info = owner.store:load(filename)
         end
         if document then
-            owner:setDocument(document)
+            owner:setDocument(
+                document,
+                type(info) == "table" and not info.foreign and not info.missing and info.token or nil
+            )
             owner.settingsAdoption = type(info) == "table" and info.foreign and { document = document, info = info }
                 or nil
             if type(info) == "table" and info.blocked then
@@ -1926,7 +1986,7 @@ local function pumpFlight(task, now, granted)
         local saved, result = owner.store:adopt(filename, adoption.document, adoption.info)
         if saved then
             owner.settingsAdoption = nil
-            owner:setDocument(result)
+            owner:setDocument(result, owner.store.committedId)
         else
             owner.settingsAdoption = nil
             owner.settingsError = "Cannot link model settings: " .. tostring(result)
@@ -2024,13 +2084,13 @@ local function openModelSettings(context)
         end
         context.modelSettingsUiModule = module
     end
-    local latest, loadError = owner.store:load(owner.filename)
+    local latest, info = owner.store:load(owner.filename)
     if not latest then
-        addError(context, "Model settings: " .. tostring(loadError))
+        addError(context, "Model settings: " .. tostring(info))
         showErrors(context)
         return
     end
-    owner:setDocument(latest)
+    owner:setDocument(latest, type(info) == "table" and not info.foreign and not info.missing and info.token or nil)
     local document = {
         modelFilename = owner.filename,
         revision = owner.document and owner.document.revision or 0,
@@ -2092,7 +2152,7 @@ local function openModelSettings(context)
         end,
         saved = function(saved)
             owner.settingsAdoption = nil
-            owner:setDocument(saved)
+            owner:setDocument(saved, owner.store.committedId)
         end,
         error = function(message)
             addError(context, "Model settings: " .. message)
@@ -2728,7 +2788,16 @@ end
 
 local function debriefPillStep(task)
     local context = task.host
-    local ok, pillError = pcall(context.debriefModule.pill, context, debriefPillWanted(context))
+    if not context.debriefModule then
+        local loaded, message = loadModule(context.path, "lib/debrief_view.lua")
+        if not loaded then
+            debriefFailed(context, message)
+            return
+        end
+        context.debriefModule = loaded
+    end
+    local ok, pillError =
+        pcall(context.debriefModule.pill, context, debriefPillWanted(context), debriefProgress(context))
     if not ok then
         debriefFailed(context, pillError)
     end
@@ -2854,6 +2923,7 @@ local LOAD_STAGE_COST = {
     ["services"] = 8,
     ["header"] = 8,
     ["header-finalize"] = 12,
+    ["debrief-validate"] = 8,
     ["panels"] = 8,
     ["load-complete"] = 8,
     ["tokenize"] = 12,
