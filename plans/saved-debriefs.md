@@ -201,15 +201,7 @@ Each phase leaves AeroGrid working and ends with its tests, `make format`,
 ### Saving
 
 6. **Storage groundwork.** Done in #280.
-7. **Save on flight end.** Add the coordinator, temporary file, verify and
-   rename, progress, and failure notice. Test save-before-publish, model
-   ownership and adoption, failure fallback and temporary-file cleanup, model
-   changes, and two dashboards on one flight (same and different layouts).
-   Run the callback budget tests on dense grids with a save in progress.
-   Check files on the simulator's SD card. On a TX16S with EdgeTX 2.12,
-   measure capture-to-pill time and save heap for the eight- and
-   36-wide-series cases, and tune chunk sizes with
-   `tools/audit-scheduler.py`.
+7. **Save on flight end.** Done in #281.
 
 ### Browsing
 
