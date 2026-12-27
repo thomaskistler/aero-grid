@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: GPL-2.0-only
 
 --- Debrief history: the dashboard's saved flights for the current model,
---- newest first, a page at a time. Listing, header reads and opening a flight
---- run in bounded steps from `advance`; input only records what to do.
+--- newest first, a page at a time. SD work runs from `advance`; input only
+--- records what to do.
 local deps = ...
 local archive, sidecar, verifiedFile, view = deps.archive, deps.sidecar, deps.verifiedFile, deps.view
 local modelFilename = deps.modelFilename
@@ -305,7 +305,7 @@ local function render(host, state)
                 accent = color[LEVEL_COLORS[header.level]] or color.green
                 available = true
             end
-            row.enabled = available and not saving and not opening
+            row.enabled = header ~= nil and not saving and not opening
             local rightWidth = measure(SMLSIZE, right)
             local rect = row.rect
             row.right:set({
@@ -314,7 +314,7 @@ local function render(host, state)
                 text = right,
                 color = available and color.textMuted or color.amber,
             })
-            row.left:set({ text = left, color = row.enabled and color.text or color.textFaint })
+            row.left:set({ text = left, color = available and row.enabled and color.text or color.textFaint })
             row.accent:set({ color = accent })
         end
     end
@@ -335,6 +335,74 @@ end
 -- The current list stays on screen until the new one is ready.
 local function relist(host, state)
     state.lister, state.listedSaves = archive.lister(state.folder), savesFinished(host)
+end
+
+local function flightName(name, header)
+    return header.flight and string.format("flight %d", header.flight)
+        or view.dateText(archive.started(name))
+        or "this flight"
+end
+
+local function rowAction(host, state, name, header)
+    local popup = {}
+    state.rowPopup = popup
+    return function(kind)
+        if host.debriefHistory == state and state.rowPopup == popup and not state.closing and not state.action then
+            state.rowPopup = nil
+            if kind then
+                state.action = { kind = kind, name = name, header = header }
+            end
+        end
+    end
+end
+
+local function showRowMenu(host, state, name, header)
+    local choices = header.reason and { "Delete" } or { "Open", "Delete" }
+    local queue = rowAction(host, state, name, header)
+    lvgl.menu({
+        title = "Saved flight",
+        values = choices,
+        get = function()
+            return 1
+        end,
+        set = function(index)
+            queue(choices[index])
+        end,
+    })
+end
+
+local function confirmDelete(host, state, name, header)
+    local queue = rowAction(host, state, name, header)
+    lvgl.confirm({
+        title = "Delete " .. flightName(name, header) .. "?",
+        message = "This can't be undone.",
+        confirm = function()
+            queue("remove")
+        end,
+        cancel = function()
+            queue()
+        end,
+    })
+end
+
+local function removeFlight(host, state, name)
+    local ops, path = state.ops, state.folder .. "/" .. name
+    local removed, reason
+    if type(ops.remove) == "function" then
+        removed, reason = ops.remove(path)
+    else
+        reason = "file operation unavailable: remove"
+    end
+    if not removed or ops.stat(path) then
+        print("[AeroGrid] ERROR debrief history: " .. path .. ": " .. tostring(reason or "cannot verify deletion"))
+        lvgl.message({ title = "Delete failed", message = "Cannot delete the saved flight from the SD card." })
+        return
+    end
+    damagedSet(host)[path] = nil
+    drop(state, name)
+    if state.lister then
+        relist(host, state)
+    end
 end
 
 --- Resolve the model's archive folder, or set the reason there is none.
@@ -412,7 +480,8 @@ local function finishOpen(host, state, reason, detail)
     lvgl.show(host.debriefHistoryOverlay)
     if reason and selected then
         damagedSet(host)[selected.path] = true
-        state.headers[selected.name] = { reason = "Damaged" }
+        local header = state.headers[selected.name]
+        state.headers[selected.name] = { reason = "Damaged", flight = header and header.flight }
         print(
             "[AeroGrid] ERROR debrief history: "
                 .. selected.path
@@ -509,16 +578,28 @@ function history.advance(host, allowance)
         advanceSelected(host, state, selected, allowance)
     elseif state.action then
         local action = state.action
-        state.action = nil
+        state.action, state.rowPopup = nil, nil
         if action == "newer" and state.page > 0 then
             state.page, state.dirty = state.page - 1, true
         elseif action == "older" and state.names and (state.page + 1) * pageSize(state) < #state.names then
             state.page, state.dirty = state.page + 1, true
-        elseif type(action) == "table" then
-            if savePending(host) then
-                state.saving, state.dirty = true, true
-            else
-                startOpen(host, state, action.name)
+        elseif type(action) == "table" and state.headers[action.name] == action.header then
+            local name, header = action.name, action.header
+            for _, row in ipairs(state.rows) do
+                if row.name == name then
+                    if savePending(host) then
+                        state.saving, state.dirty = true, true
+                    elseif action.kind == "menu" then
+                        showRowMenu(host, state, name, header)
+                    elseif action.kind == "Open" then
+                        startOpen(host, state, name)
+                    elseif action.kind == "Delete" then
+                        confirmDelete(host, state, name, header)
+                    elseif action.kind == "remove" then
+                        removeFlight(host, state, name)
+                    end
+                    break
+                end
             end
         end
     elseif state.pollAt and now >= state.pollAt then
@@ -624,7 +705,7 @@ function history.handle(host, event, touch)
             else
                 for _, row in ipairs(state.rows) do
                     if row.enabled and inside(tap, row.rect) then
-                        state.action = { name = row.name }
+                        state.action = { kind = "menu", name = row.name, header = state.headers[row.name] }
                         break
                     end
                 end
