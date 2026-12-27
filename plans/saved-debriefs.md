@@ -206,8 +206,7 @@ Each phase leaves AeroGrid working and ends with its tests, `make format`,
 ### Browsing
 
 8. **Debrief history.** Done in #282.
-9. **Deleting.** Add the delete action and confirmation. Test confirm and
-   cancel, deleting the latest flight, and failed deletion.
+9. **Deleting.** Done in #283.
 10. **Header arrows and browsing cache.** Test stepping, skipping
     unavailable flights, reopening the latest from memory, reuse of visited
     flights, and cache release on close. Measure heap per visited flight on
