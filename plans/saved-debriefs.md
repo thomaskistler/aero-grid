@@ -166,10 +166,10 @@ next navigation skips unavailable flights.
   accent. Fit rows to the viewport and provide **Newer** and **Older**
   paging. An empty archive shows **No saved flights for this model yet.**
   While a flight is being saved, rows are disabled until it finishes.
-  Selecting a row loads and opens its debrief. Each row, including damaged
-  and newer-format rows, has a delete action that asks **Delete flight n?
-  This can't be undone.** before deleting, naming the date and time when
-  the number is unknown.
+  Tapping a row offers **Open**, which loads and opens its debrief, and
+  **Delete**. Damaged and newer-format rows offer **Delete** only. Delete
+  asks **Delete flight n? This can't be undone.** before deleting, naming
+  the date and time when the number is unknown.
 - **Debrief header** (`lib/debrief_view.lua`): place touch-only previous
   (older) and next (newer) arrows beside the flight number when there is room.
   Disable arrows at either end. Virtual previous/next keys scroll chart

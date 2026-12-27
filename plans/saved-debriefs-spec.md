@@ -85,7 +85,8 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
     most serious threshold any series reached: normal, warning or critical.
 21. The list is paged, with **Newer** and **Older** controls, so any number
     of flights can be reached.
-22. Tapping a row opens that flight's debrief.
+22. Tapping a row offers **Open** and **Delete**. A flight that can't be
+    opened offers **Delete** only.
 23. The Debrief history shows a clear message when:
     - the model has no saved flights yet: **No saved flights for this model
       yet.**
@@ -93,7 +94,7 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
     - a flight is still being saved: rows are unavailable until it finishes.
     - the model can't keep a debrief history (requirement 10).
     - the saved flights can't be read from the SD card.
-24. A flight that can't be opened stays listed, disabled, with the reason:
+24. A flight that can't be opened stays listed, dimmed, with the reason:
     - **Damaged**: the saved flight can't be read. A flight is marked
       Damaged when its row can't be read, or when opening it fails.
     - **Saved by a newer AeroGrid**: opening it needs a newer AeroGrid.
