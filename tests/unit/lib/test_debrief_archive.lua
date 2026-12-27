@@ -58,6 +58,9 @@ local started = { year = 2026, mon = 12, day = 3, hour = 9, min = 5, sec = 7 }
 assert(archive.stamp(started) == "2026-12-03-090507")
 -- No start time (an unset clock) names the flight all zeros.
 assert(archive.stamp(nil) == "0000-00-00-000000")
+local back = archive.started("2026-12-03-090507-2.bin")
+assert(back.year == 2026 and back.mon == 12 and back.day == 3 and back.hour == 9 and back.min == 5 and back.sec == 7)
+assert(archive.started("0000-00-00-000000.bin") == nil, "an unknown start reads back as nil")
 
 -- Name clashes add -2, -3, ...; -10 follows -9.
 do
@@ -98,6 +101,7 @@ do
     for index, name in ipairs(expected) do
         assert(names[index] == name, index .. ": " .. tostring(names[index]))
     end
+    assert(#lister.temporary == 1 and lister.temporary[1] == FOLDER .. "/2026-12-05-080000.bin.tmp")
 end
 
 -- A missing folder is an empty history; an unreadable one is an error.
@@ -123,7 +127,14 @@ do
         entries[string.format("2026-%02d-%02d-%06d%s.bin", index % 12 + 1, index % 28 + 1, index, suffix)] = "file"
     end
     local done, names, _, worst = list(card(entries), 2000)
-    assert(done == true and #names == 500 and worst < 8000, "worst step " .. worst)
+    assert(done == true and #names == 500 and worst < 2500, "worst step " .. worst)
+    -- One name past a full chunk of names (2000 // 12) is still listed.
+    entries = {}
+    for index = 1, 167 do
+        entries[string.format("2026-01-01-%06d.bin", index)] = "file"
+    end
+    done, names = list(card(entries), 2000)
+    assert(done == true and #names == 167 and names[167] == "2026-01-01-000001.bin", "listed " .. #names)
 end
 
 -- ensureFolder creates only missing folders and stops at a failed mkdir.

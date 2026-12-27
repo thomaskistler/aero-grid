@@ -2089,6 +2089,27 @@ function support.radio(hostIo)
         return 0
     end
 
+    --- firmware: `luaDir` returns an iterator over the folder's names, or
+    --- nothing when it can't open the folder. `radio.unreadable[path]`
+    --- stands for a folder that exists but can't be read.
+    function dir(path)
+        if radio.unreadable and radio.unreadable[path] or not os.execute("test -d '" .. path .. "'") then
+            return
+        end
+        local listing = os.tmpname()
+        os.execute("ls -1 '" .. path .. "' > '" .. listing .. "'")
+        local names = {}
+        for line in hostIo.lines(listing) do
+            names[#names + 1] = line
+        end
+        os.remove(listing)
+        local index = 0
+        return function()
+            index = index + 1
+            return names[index]
+        end
+    end
+
     local handle = { state = radio }
 
     --- Reset the radio to the state every test starts from.

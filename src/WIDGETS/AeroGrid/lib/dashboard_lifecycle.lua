@@ -245,6 +245,10 @@ function module.new(dependencies)
         context.locationOverlay = nil
         context.logViewer = nil
         context.logOverlay = nil
+        if context.debriefHistoryModule then
+            context.debriefHistoryModule.release(context)
+        end
+        context.debriefHistoryOverlay = nil
         context.debriefOverlay = nil
         context.debriefViewport = nil
         context.debriefContent = nil

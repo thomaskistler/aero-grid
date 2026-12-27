@@ -41,6 +41,9 @@ local function fixture(width, height, size)
         debrief = function()
             control.debrief = (control.debrief or 0) + 1
         end,
+        debriefHistory = function()
+            control.history = (control.history or 0) + 1
+        end,
         uiSetup = function()
             control.layout = control.layout + 1
         end,
@@ -134,7 +137,14 @@ do
         assert(math.abs(state.title.properties.x * 2 + state.title.properties.w - b.w) <= 1)
         assert(b.x >= 0 and b.y >= state.h and b.x + b.w <= c.zone.w and b.y + b.h <= c.zone.h)
         assert(math.abs(b.x * 2 + b.w - c.zone.w) <= 1, "popup is centered below the header")
-        assert(#state.tiles == 3 and state.tiles[3].label.properties.text == "Flight\ndebrief")
+        assert(#state.tiles == 4 and state.tiles[3].label.properties.text == "Debrief\nsetup")
+        assert(state.tiles[4].label.properties.text == "Debrief\nhistory")
+        assert(string.find(state.tiles[4].image.properties.file(), "menu-notes-white-", 1, true))
+        for index, tile in ipairs(state.tiles) do
+            local next = state.tiles[index + 1]
+            assert(tile.bounds.x >= b.x and tile.bounds.x + tile.bounds.w <= b.x + b.w, "tiles fit the popup")
+            assert(not next or tile.bounds.x + tile.bounds.w < next.bounds.x, "tiles keep a gap")
+        end
         assert(state.input.properties.w == c.zone.w and state.input.properties.h == c.zone.h)
         assert(
             state.input.properties.opacity == 0,
@@ -224,13 +234,19 @@ do
     open(c)
     assert(state.screen == screen, "repeated opens reuse the bounded LVGL object tree")
     menu.handle(c, EVT_VIRTUAL_PREV)
-    assert(state.selected == 3, "keys wrap around all three tiles")
+    assert(state.selected == 4, "keys wrap around all four tiles")
     menu.handle(c, EVT_VIRTUAL_NEXT)
     assert(state.selected == 1)
     menu.handle(c, EVT_VIRTUAL_PREV)
     menu.handle(c, EVT_VIRTUAL_ENTER)
     menu.advance(c)
-    assert(control.debrief == 1 and control.layout == 2, "the third tile opens the Flight debrief page")
+    assert(control.history == 1 and control.layout == 2, "the fourth tile opens Debrief history")
+    open(c)
+    menu.handle(c, EVT_VIRTUAL_PREV)
+    menu.handle(c, EVT_VIRTUAL_PREV)
+    menu.handle(c, EVT_VIRTUAL_ENTER)
+    menu.advance(c)
+    assert(control.debrief == 1 and control.layout == 2, "the third tile opens Debrief setup")
     open(c)
     menu.handle(c, EVT_VIRTUAL_EXIT)
     assert(state.open)

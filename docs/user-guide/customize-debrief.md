@@ -42,7 +42,7 @@ many pauses the chart can run past its right edge, as on the Chart panel.
 
 ## Configure the debrief
 
-Open **AeroGrid → Flight debrief** to choose what you review after each flight.
+Open **AeroGrid → Debrief setup** to choose what you review after each flight.
 These settings apply to the current layout.
 
 Use **Enabled** to turn debriefs on or off. Choose **Compact** under **Tile size**

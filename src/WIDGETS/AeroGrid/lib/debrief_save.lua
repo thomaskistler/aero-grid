@@ -30,6 +30,7 @@ local function finish(self, job, message, cancelled)
         end
     end
     job.error, job.cancelled, job.done = message, cancelled, true
+    self.finished = self.finished + 1
     job.result, job.encoder, job.verifier, job.next = nil, nil, nil, nil
 end
 
@@ -159,11 +160,17 @@ function save.new(owner, path, loadCodec, ops)
         loadCodec = loadCodec,
         ops = verifiedFile.operations(ops),
         flights = setmetatable({}, { __mode = "k" }),
+        finished = 0,
     }
     self.task = { name = "debrief.save", cost = SLOTS, due = math.huge, save = self, step = taskStep }
 
     function self:pending()
         return self.first ~= nil
+    end
+
+    --- Saves finished so far, so a reader can tell the folder changed.
+    function self:saved()
+        return self.finished
     end
 
     function self:submit(layout, result)
