@@ -205,11 +205,7 @@ Each phase leaves AeroGrid working and ends with its tests, `make format`,
 
 ### Browsing
 
-8. **Debrief history.** Add the menu tile and icon, listing, sorting,
-   paging, rows, messages, damaged rows, and opening a flight. Test all three
-   menu sizes, paging, a reboot, unreadable headers and failed opens, an
-   unreadable folder, and files removed by hand. On the radio, time listing
-   100 and 500 flights, reading a page of headers, and loading a flight.
+8. **Debrief history.** Done in #282.
 9. **Deleting.** Add the delete action and confirmation. Test confirm and
    cancel, deleting the latest flight, and failed deletion.
 10. **Header arrows and browsing cache.** Test stepping, skipping
