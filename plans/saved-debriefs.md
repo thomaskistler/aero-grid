@@ -77,8 +77,9 @@ Identify a flight by the broker's flight boundary sequence and epoch.
    temporary file. Cancel pending work if the model changes or its resolved
    archive ID changes.
 
-Keep the full latest debrief in memory for as long as its pill is available.
-Closing and reopening the view uses that copy. Arming with no flight in
+Keep the full latest debrief in memory for as long as its pill is available,
+unless browsing needs the memory. Closing and reopening the view uses that
+copy. Arming with no flight in
 progress, resetting the session, or changing models clears the latest result
 and pill. After a reboot, saved flights open from Debrief history.
 
@@ -86,8 +87,10 @@ Cache flights opened while browsing by file name. Returning to a cached
 flight reuses its result and rebuilds only its view. Closing the view
 releases the browsing cache while retaining the latest result if its pill is
 still available. Start a fresh browsing cache when opening a flight from
-Debrief history. Set the cache budget after measuring heap usage on the
-radio.
+Debrief history. The cache holds up to 160 KiB of saved file bytes,
+counting the latest while it's held. Before loading a flight that doesn't
+fit in memory, drop the browsing cache, then release a saved latest; a
+released latest reloads from its file when opened.
 
 ## File format (`lib/debrief_file.lua`)
 
@@ -207,10 +210,7 @@ Each phase leaves AeroGrid working and ends with its tests, `make format`,
 
 8. **Debrief history.** Done in #282.
 9. **Deleting.** Done in #283.
-10. **Header arrows and browsing cache.** Test stepping, skipping
-    unavailable flights, reopening the latest from memory, reuse of visited
-    flights, and cache release on close. Measure heap per visited flight on
-    the radio and set the cache budget.
+10. **Header arrows and browsing cache.** Done in #284.
 
 ### Finish
 

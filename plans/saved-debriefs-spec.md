@@ -111,7 +111,8 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
     number is named by its date and time.
 27. A deleted flight disappears from the Debrief history and can't be
     reached with the arrows. If it's the latest flight, its pill stays until
-    it would normally go away (requirement 34). If deleting fails, the
+    it would normally go away (requirement 34), unless the flight was
+    already released from memory (requirement 33). If deleting fails, the
     Debrief history says so and the flight stays listed.
 28. Saved flights can also be removed by hand, for example by deleting their
     files on a PC. A removed flight disappears from the Debrief history and
@@ -130,7 +131,10 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
 32. Stepping to another flight shows the progress bar from requirement 17
     while it opens.
 33. Going back to a recently viewed flight doesn't read it from the SD card
-    again.
+    again, unless memory ran short. When a flight doesn't fit, AeroGrid
+    frees recently viewed flights first, then the saved latest flight. A
+    freed latest flight keeps its pill and is read from the SD card again
+    when opened.
 
 ### The latest debrief
 
@@ -424,9 +428,3 @@ AeroGrid checks the file size and checksum before building any chart.
 - Deleting several flights at once, or all of a model's flights.
 - Exporting saved flights or opening them in other tools.
 - Zooming into a chart or redrawing it at a different width.
-
-## Open questions
-
-1. How many viewed flights stay in memory for a return without reading the
-   SD card again (requirement 33)? To be decided once memory use is
-   measured on the radio.
