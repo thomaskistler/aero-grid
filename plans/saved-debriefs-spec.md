@@ -4,14 +4,15 @@
 
 AeroGrid keeps every flight's debrief, so pilots can review earlier flights
 at any time, including after the radio restarts. Saved flights are listed in
-a new **Debrief history**, and an open debrief can step to the previous or
-next flight. Debrief charts show pauses and arming like the Chart panel.
+a new **Debrief history** dialog. An opened flight stays on the debrief bar
+until it's dismissed, and its arrows step to the previous or next flight. Debrief charts show pauses and arming like the Chart panel.
 
 ## Goals
 
 - Every completed flight's debrief is kept.
 - Pilots can find and open any saved flight for the current model.
 - Pilots can step between flights from an open debrief.
+- Pilots can dismiss a debrief they're done with.
 - Debrief charts show the flight the way the Chart panel does.
 - A saved debrief looks the same as it did right after the flight.
 
@@ -21,7 +22,7 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
 
 1. Every flight that produces a debrief is saved automatically. The pilot
    doesn't have to do anything.
-2. A debrief is saved before it's shown. Its pill appears only once saving
+2. A debrief is saved before it's shown. The debrief bar appears only once saving
    has finished.
 3. Saving is part of preparing the debrief. The existing
    **PREPARING DEBRIEF n%** progress bar covers it, with no separate message.
@@ -70,7 +71,7 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
     it was recorded with. Later changes to Debrief setup or thresholds don't
     change it.
 17. Opening a saved debrief takes no more than a few seconds, however long
-    the flight was. While it opens, the pill shows the same
+    the flight was. While it opens, the debrief bar shows the same
     **PREPARING DEBRIEF n%** progress bar as when a debrief is generated.
 
 ### Debrief history
@@ -78,15 +79,18 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
 18. The AeroGrid menu has four tiles: **Model settings**, **UI setup**,
     **Debrief setup** and **Debrief history**. The menu fits every supported
     screen size.
-19. The Debrief history lists the dashboard's saved flights for the current
-    model, newest first.
+19. The Debrief history is a standard EdgeTX dialog listing the dashboard's
+    saved flights for the current model, newest first.
 20. Each row shows the flight number, start date and time, flight time, and
     the flight's worst threshold level as a color. The worst level is the
     most serious threshold any series reached: normal, warning or critical.
-21. The list is paged, with **Newer** and **Older** controls, so any number
-    of flights can be reached.
+21. The dialog opens straight away and adds flights as they're read, so the
+    pilot never waits for the whole list. Scrolling reaches every flight;
+    there are no pages.
 22. Tapping a row offers **Open** and **Delete**. A flight that can't be
-    opened offers **Delete** only.
+    opened offers **Delete** only. **Open** closes the dialog and the
+    AeroGrid menu and shows the flight's debrief, open, on the debrief bar
+    (requirement 37).
 23. The Debrief history shows a clear message when:
     - the model has no saved flights yet: **No saved flights for this model
       yet.**
@@ -110,9 +114,8 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
     **Delete flight 42? This can't be undone.** A flight without a known
     number is named by its date and time.
 27. A deleted flight disappears from the Debrief history and can't be
-    reached with the arrows. If it's the latest flight, its pill stays until
-    it would normally go away (requirement 34), unless the flight was
-    already released from memory (requirement 33). If deleting fails, the
+    reached with the arrows. If it's on the debrief bar, the bar goes away.
+    If deleting fails, the
     Debrief history says so and the flight stays listed.
 28. Saved flights can also be removed by hand, for example by deleting their
     files on a PC. A removed flight disappears from the Debrief history and
@@ -121,8 +124,9 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
 
 ### Stepping between flights
 
-29. An open debrief shows previous (older) and next (newer) arrows in its
-    header, when the header has room for them.
+29. An open debrief shows previous (older) and next (newer) arrows at the
+    left and right ends of its debrief bar. The bar on the dashboard has no
+    arrows.
 30. The arrows step through the dashboard's flights in order, skipping
     flights that can't be opened. An arrow is disabled when there's no
     flight in that direction.
@@ -132,19 +136,32 @@ next flight. Debrief charts show pauses and arming like the Chart panel.
     while it opens.
 33. Going back to a recently viewed flight doesn't read it from the SD card
     again, unless memory ran short. When a flight doesn't fit, AeroGrid
-    frees recently viewed flights first, then the saved latest flight. A
-    freed latest flight keeps its pill and is read from the SD card again
-    when opened.
+    frees recently viewed flights first, then the saved flight on the
+    debrief bar. A freed flight stays on the bar and is read from the SD
+    card again when opened.
 
-### The latest debrief
+### The debrief bar
 
-34. The pill for the latest flight behaves as it does today: it appears
-    after a flight, opens the latest debrief, and goes away on arming with
-    no flight in progress, on a session reset, or on changing model.
-35. While the pill is showing, reopening the latest debrief doesn't read it
-    from the SD card.
-36. After a restart there's no pill. Earlier flights, including the last
+34. The debrief bar shows one flight. After a flight it shows that flight,
+    as today. It goes away on arming with no flight in progress, on a
+    session reset, on changing model, or when dismissed (requirement 38).
+35. While the debrief bar is showing, reopening its debrief doesn't read it
+    from the SD card, unless it was freed (requirement 33).
+36. After a restart there's no debrief bar. Flights, including the last
     one, are opened from the Debrief history.
+37. A flight opened from the Debrief history, or stepped to with the arrows,
+    takes the debrief bar's place. Opening it from the Debrief history
+    opens its debrief straight away. It stays on the bar after the debrief
+    is closed, until the bar goes away (requirement 34). The bar reads the
+    same for every flight:
+    - debrief closed: **DEBRIEF READY (TAP TO OPEN)**
+    - debrief open: **DEBRIEF (TAP TO CLOSE, LONG-TAP TO DISMISS)**
+    - widget not full screen: **DEBRIEF READY (LONG-PRESS, THEN TAP)**
+    - while it opens: **PREPARING DEBRIEF n%**
+38. Long-pressing the debrief bar of an open debrief dismisses the bar and
+    closes the debrief. It doesn't ask first. The flight stays saved and can
+    be opened again from the Debrief history; a flight that couldn't be
+    saved (requirement 7) is gone.
 
 ## File format
 
@@ -394,11 +411,10 @@ about 198 KB. A file is at most 1 MB.
 
 ### Reading the Debrief history
 
-To show a page of the Debrief history, AeroGrid lists the folder, sorts the
-flight files by name as described in Storage, and reads the `HEAD` section
-of each file on the page for its flight number, flight time and worst
-level. Only the flights on the page are opened. The rest of a file is
-checked when it's opened.
+To fill the Debrief history, AeroGrid lists the folder, sorts the flight
+files by name as described in Storage, and reads the `HEAD` section of each
+file, newest first, for its flight number, flight time and worst level. The
+rest of a file is checked when it's opened.
 
 A flight whose file has disappeared, for example because it was removed by
 hand, is simply no longer listed. If a file is removed while it's listed,
