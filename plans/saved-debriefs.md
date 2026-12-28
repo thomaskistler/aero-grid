@@ -77,20 +77,24 @@ Identify a flight by the broker's flight boundary sequence and epoch.
    temporary file. Cancel pending work if the model changes or its resolved
    archive ID changes.
 
-Keep the full latest debrief in memory for as long as its pill is available,
-unless browsing needs the memory. Closing and reopening the view uses that
+Keep the result on the debrief bar in memory while the bar shows it, unless
+browsing needs the memory. The bar shows the latest debrief until a flight
+is opened from Debrief history or stepped to; that flight then stays on the
+bar until a new latest replaces it, the model or layout changes, the bar is
+dismissed, or its file is deleted. A saved latest that is no longer on the
+bar releases its charts when browsing ends and reloads from its file if
+opened. Closing and reopening the view uses that
 copy. Arming with no flight in
 progress, resetting the session, or changing models clears the latest result
-and pill. After a reboot, saved flights open from Debrief history.
+and the bar. After a reboot, saved flights open from Debrief history.
 
 Cache flights opened while browsing by file name. Returning to a cached
 flight reuses its result and rebuilds only its view. Closing the view
-releases the browsing cache while retaining the latest result if its pill is
-still available. Start a fresh browsing cache when opening a flight from
+releases the browsing cache while retaining the bar's flight. Start a fresh browsing cache when opening a flight from
 Debrief history. The cache holds up to 160 KiB of saved file bytes,
-counting the latest while it's held. Before loading a flight that doesn't
-fit in memory, drop the browsing cache, then release a saved latest; a
-released latest reloads from its file when opened.
+counting the bar's flight and the latest while they're held. Before loading a flight that doesn't
+fit in memory, drop the browsing cache, then release the saved flights held for the
+bar; a released flight reloads from its file when opened.
 
 ## File format (`lib/debrief_file.lua`)
 
@@ -132,10 +136,9 @@ saved positions, instead of recomputing the range.
 When Debrief history opens, list the dashboard's folder with `dir()` in
 bounded steps. Keep regular files whose names match the spec's pattern;
 ignore folders. Sort by date and time, then by the numeric `-N` suffix,
-newest first. For each row on the shown page, read the file's `HEAD` in a
-bounded step. Keep the sorted names while the Debrief history or a debrief
-opened from it is showing, so paging and the arrows don't list the folder
-again. If the folder exists but can't be listed, show the read error rather
+newest first. Read each row's `HEAD` in a bounded
+step as the row is added. Keep the sorted names while the Debrief history or a debrief
+opened from it is showing, so the arrows don't list the folder again. If the folder exists but can't be listed, show the read error rather
 than an empty history.
 
 Remove `.tmp` files when listing, except those the coordinator is currently
@@ -143,9 +146,8 @@ writing.
 
 To delete a flight, remove its file, confirm it's gone with `fstat`, and
 drop it from the sorted names. If it's still there, report that it couldn't
-be deleted. Deleting the latest flight leaves its in-memory result and pill
-in place; its header arrows then step into the remaining flights as for a
-failed save.
+be deleted. Deleting the flight on the bar removes the bar; deleting another flight
+leaves it.
 
 A file removed by hand is skipped: `HEAD` reads, navigation and loading
 treat a missing file as gone, drop it from the sorted names, and move on.
@@ -163,27 +165,34 @@ next navigation skips unavailable flights.
   and **Debrief history**. Generate the Debrief history icon from EdgeTX's
   `mask_menu_notes` for both themes and all three menu sizes. Fit the popup
   by reducing the gap and tile width as needed on 320 px displays.
-- **Debrief history** (`lib/debrief_history.lua`): show the model name and
-  the dashboard's saved flights, newest first. Each row shows the flight
-  number when available, start date and time, duration, and a worst-level
-  accent. Fit rows to the viewport and provide **Newer** and **Older**
-  paging. An empty archive shows **No saved flights for this model yet.**
+- **Debrief history** (`lib/debrief_history.lua`): an EdgeTX dialog showing
+  the model name and the dashboard's saved flights, newest first. Rows are
+  added as their headers are read, 20 at a time, and 20 more when scrolling
+  nears the last one; scrolling reaches every flight. Each row shows the
+  flight number when available, start date and time, duration, and a
+  worst-level accent; flights that can't be opened are dimmed with the
+  reason. An empty archive shows **No saved flights for this model yet.**
   While a flight is being saved, rows are disabled until it finishes.
-  Tapping a row offers **Open**, which loads and opens its debrief, and
-  **Delete**. Damaged and newer-format rows offer **Delete** only. Delete
-  asks **Delete flight n? This can't be undone.** before deleting, naming
-  the date and time when the number is unknown.
-- **Debrief header** (`lib/debrief_view.lua`): place touch-only previous
-  (older) and next (newer) arrows beside the flight number when there is room.
-  Disable arrows at either end. Virtual previous/next keys scroll chart
-  rows. Treat the latest in-memory fallback as newer than the archive when
-  the model has an owned archive. Show **PREPARING DEBRIEF n%** when loading
-  and building a selected flight.
-- **Host wiring** (`main.lua`): route Debrief history through the overlay
-  lifecycle. Keep the latest result distinct from the selected archive
-  result; the latest owns the pill and the selected result drives the
-  debrief view. Release the browsing cache on close and clear stale
-  requests when their page or model changes.
+  Tapping a row offers **Open** and **Delete**; damaged and newer-format rows
+  offer **Delete** only. **Open** closes the dialog and opens the flight's
+  debrief, which takes the debrief bar. Delete asks **Delete flight n? This
+  can't be undone.**, naming the date and time when the number is unknown.
+- **Debrief bar** (`lib/debrief_view.lua`): on an open debrief, touch-only
+  previous (older) and next (newer) arrows sit at the bar's left and right
+  ends, faint at either end; a step puts the flight on the bar. Texts:
+  closed **DEBRIEF READY (TAP TO OPEN)**, open **DEBRIEF (TAP TO CLOSE,
+  LONG-TAP TO DISMISS)** (narrow: "TAP TO CLOSE, LONG-TAP TO DISMISS", then
+  "TAP TO CLOSE"), outside full screen **DEBRIEF READY (LONG-PRESS, THEN
+  TAP)**, and **PREPARING DEBRIEF n%** while loading. Holding the open bar
+  for 1.5 s dismisses it and closes the debrief without asking. Virtual
+  previous/next keys scroll chart rows. The unsaved latest is the newest
+  step target.
+- **Host wiring** (`main.lua`): keep the bar's flight distinct from the
+  recorder's latest and drop it when the latest is replaced or cleared or the
+  model or layout changes. Detect the long press while held from the input
+  task (every AeroGrid long press uses 1.5 s). Release the browsing cache
+  when browsing ends and clear stale requests when their page or model
+  changes.
 
 ## Implementation phases
 
