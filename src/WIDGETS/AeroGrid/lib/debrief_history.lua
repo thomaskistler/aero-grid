@@ -1,8 +1,10 @@
 -- SPDX-License-Identifier: GPL-2.0-only
 
---- Debrief history: the dashboard's saved flights for the current model,
---- newest first, a page at a time. SD work runs from `advance`; input only
---- records what to do.
+--- Debrief history: a native dialog listing the dashboard's saved flights for
+--- the current model, newest first, filled in as their headers are read and
+--- as scrolling needs them. A flight opened from it, and the flights the
+--- debrief's arrows step to, end up on the debrief bar. SD work runs from
+--- `advance`; input only records what to do.
 local deps = ...
 local archive, sidecar, verifiedFile, view = deps.archive, deps.sidecar, deps.verifiedFile, deps.view
 local modelFilename = deps.modelFilename
@@ -12,6 +14,11 @@ local history = {}
 local POLL = 50
 -- Rough Lua instructions of one header read, so a step stays near its allowance.
 local HEADER_COST = 900
+-- Rough Lua instructions to build or repaint one row.
+local ROW_COST = 1200
+-- Rows added at a time: on opening, then whenever scrolling nears the last one.
+local BATCH = 20
+local ROW_GAP = 4
 local CACHE_BYTES = 160 * 1024
 local UNSAVED_BYTES = 96 * 1024
 -- TX16S measurements: reserve room below the combined firmware limit for
@@ -28,6 +35,10 @@ local LEVEL_COLORS = { normal = "green", warning = "amber", critical = "critical
 
 local function matches(event, name)
     return _G[name] ~= nil and event == _G[name]
+end
+
+local function smallFont()
+    return SMLSIZE
 end
 
 local function damagedSet(host)
@@ -68,15 +79,6 @@ local function wrap(host, text, width)
     return lines
 end
 
-local function inside(point, rect)
-    return point
-        and rect
-        and point.x >= rect.x
-        and point.y >= rect.y
-        and point.x < rect.x + rect.w
-        and point.y < rect.y + rect.h
-end
-
 --- Stop opening a flight, closing its file.
 local function cancelOpen(host)
     local selected = host.debriefSelected
@@ -94,20 +96,62 @@ function history.state(host)
     return host.debriefHistory or host.debriefBrowse
 end
 
+--- Results held in memory besides the browsing cache: the flight on the bar
+--- and the latest debrief.
+local function heldResults(host)
+    local bar, latest = deps.bar(host), deps.latest(host)
+    local held = { bar }
+    if latest and latest ~= bar then
+        held[#held + 1] = latest
+    end
+    return held
+end
+
 --- Drop the history's state when its page goes away.
 function history.release(host, retiring)
-    if retiring and host.debriefSelected and host.debrief and host.debrief.result ~= deps.latest(host) then
+    if retiring and host.debriefSelected and host.debrief and host.debrief.result ~= deps.bar(host) then
         host.debrief = nil
     end
     cancelOpen(host)
     host.debriefHistory, host.debriefBrowse = nil, nil
 end
 
+local function closeDialog(host, state)
+    if state.view then
+        host.settingsUiModule.close(state.view)
+        state.view = nil
+    end
+    state.dialog = nil
+    if state.screen then
+        state.screen:clear()
+        lvgl.hide(state.screen)
+        state.screen = nil
+    end
+end
+
+--- A saved latest that is no longer on the bar lets go of its charts; it
+--- is read again if opened.
+local function releaseLatest(host, state)
+    local latest = deps.latest(host)
+    if
+        latest
+        and latest ~= deps.bar(host)
+        and latest.savedPath
+        and not latest.released
+        and state.ops
+        and state.ops.stat(latest.savedPath)
+    then
+        latest.tiles, latest.marks, latest.released = nil, nil, true
+    end
+end
+
 function history.close(host)
-    if host.debriefHistory and host.debriefHistoryOverlay then
-        host.debriefHistoryOverlay:clear()
-        lvgl.hide(host.debriefHistoryOverlay)
-        host.debriefHistoryOverlay:set({ w = 0, h = 0 })
+    local state = history.state(host)
+    if host.debriefHistory then
+        closeDialog(host, host.debriefHistory)
+    end
+    if state then
+        releaseLatest(host, state)
     end
     if host.debrief and host.debrief.shown then
         view.hide(host)
@@ -120,154 +164,67 @@ function history.stale(host, state)
     return state.pageRoot ~= host.page
         or state.layout ~= host.layoutName
         or state.modelFilename ~= modelFilename()
-        or state.latest and deps.latest(host) ~= state.latest
-end
-
-local function button(host, parent, rect, text)
-    local theme = host.theme
-    local background = lvgl.rectangle(parent, {
-        x = rect.x,
-        y = rect.y,
-        w = rect.w,
-        h = rect.h,
-        filled = true,
-        color = theme.color.surfaceRaised,
-        rounded = math.min(theme.spacing.radius, rect.h // 2),
-    })
-    local width = host.themeBuilder.measureText(SMLSIZE, text)
-    local label = host.primitives.label(parent, theme, {
-        x = rect.x + (rect.w - width) // 2,
-        y = rect.y + (rect.h - host.themeBuilder.fontHeight(SMLSIZE)) // 2,
-        w = width + 2,
-        text = text,
-        font = SMLSIZE,
-        color = theme.color.text,
-    })
-    return { rect = rect, background = background, label = label }
+        or state.generation ~= nil and deps.generation(host) ~= state.generation
 end
 
 function history.open(host)
-    local zone, theme, builder = host.zone, host.theme, host.themeBuilder
-    local width, height = zone.w, zone.h
-    local overlay = host.debriefHistoryOverlay
-    if not overlay then
-        overlay = lvgl.box(host.page, { x = 0, y = 0, w = width, h = height, scrollDir = 0 })
-        host.debriefHistoryOverlay = overlay
-    end
-    overlay:set({ w = width, h = height })
-    lvgl.show(overlay)
-    local font = builder.fontHeight(SMLSIZE)
-    -- The bottom strip matches the debrief pill, which shows through it while a flight opens.
-    local barHeight = font + 4
-    local controlHeight = math.max(font + 12, 28)
-    local pad, gap = 8, 4
+    local zone = host.zone
     local state = {
-        width = width,
-        height = height,
+        width = zone.w,
+        height = zone.h,
         pageRoot = host.page,
         layout = host.layoutName,
         modelFilename = modelFilename(),
-        barHeight = barHeight,
-        page = 0,
         headers = {},
         rows = {},
+        scan = 1,
+        wanted = BATCH,
         dirty = true,
     }
     host.debriefHistory = state
-    lvgl.rectangle(overlay, { x = 0, y = 0, w = width, h = height, filled = true, color = theme.color.canvas })
-    state.closeButton = button(host, overlay, { x = width - pad - 72, y = gap, w = 72, h = controlHeight }, "Close")
-    local titleWidth = width - 3 * pad - 72
-    local title, titleFont = builder.fitHeading("DEBRIEF HISTORY", titleWidth, SMLSIZE, TINSIZE)
-    host.primitives.label(overlay, theme, {
-        x = pad,
-        y = gap,
-        w = titleWidth,
-        text = title,
-        font = titleFont,
-        color = theme.color.textMuted,
-    })
-    local name, nameFont = builder.fitHeading(modelName(), titleWidth, SMLSIZE, TINSIZE)
-    host.primitives.label(overlay, theme, {
-        x = pad,
-        y = gap + builder.fontHeight(titleFont),
-        w = titleWidth,
-        text = name,
-        font = nameFont,
-        color = theme.color.text,
-    })
-    local footerY = height - barHeight - gap - controlHeight
-    state.newer = button(host, overlay, { x = pad, y = footerY, w = 80, h = controlHeight }, "Newer")
-    state.older = button(host, overlay, { x = width - pad - 80, y = footerY, w = 80, h = controlHeight }, "Older")
-    state.status = host.primitives.label(overlay, theme, {
-        x = pad + 88,
-        y = footerY + (controlHeight - font) // 2,
-        w = width - 2 * (pad + 88),
+    state.screen = lvgl.box(host.page, { x = 0, y = 0, w = zone.w, h = zone.h })
+    state.view = host.settingsUiModule.open(host, state.screen, {
+        title = "Debrief history",
+        close = function()
+            state.dialog = nil
+            if host.debriefHistory == state then
+                state.closing = true
+            end
+        end,
+    }, {})
+    local dialog = state.view.dialog
+    state.dialog = dialog
+    local width = state.view.width
+    local line = host.themeBuilder.fontHeight(SMLSIZE) + 4
+    -- EdgeTX dialogs default to 80% of the screen; the title takes a row.
+    local body = math.floor(zone.h * 0.8) - (lvgl.UI_ELEMENT_HEIGHT or 32)
+    local top = 4 + line
+    state.textWidth, state.lineHeight = width, line
+    lvgl.label(dialog, { x = 8, y = 4, w = width, h = line, text = modelName(), font = smallFont })
+    state.status = lvgl.label(dialog, { x = 8, y = 4, w = 1, h = line, text = "", font = smallFont })
+    state.messageLabel = lvgl.label(dialog, {
+        x = 8,
+        y = top,
+        w = width,
+        h = body - top - 4,
         text = "",
-        font = SMLSIZE,
-        color = theme.color.textMuted,
+        font = smallFont,
     })
-    local top = gap * 2 + controlHeight
-    local rowHeight = font + 14
-    local count = math.max(1, (footerY - gap - top + gap) // (rowHeight + gap))
-    for index = 1, count do
-        local y = top + (index - 1) * (rowHeight + gap)
-        local row = { rect = { x = pad, y = y, w = width - 2 * pad, h = rowHeight } }
-        row.background = lvgl.rectangle(overlay, {
-            x = pad,
-            y = y,
-            w = width - 2 * pad,
-            h = rowHeight,
-            filled = true,
-            color = theme.color.surface,
-            rounded = math.min(theme.spacing.radius, rowHeight // 2),
-        })
-        row.accent =
-            lvgl.rectangle(overlay, { x = pad, y = y, w = 4, h = rowHeight, filled = true, color = theme.color.green })
-        row.left = host.primitives.label(overlay, theme, {
-            x = pad + 12,
-            y = y + 7,
-            w = width - 2 * pad - 24,
-            text = "",
-            font = SMLSIZE,
-            color = theme.color.text,
-        })
-        row.right = host.primitives.label(overlay, theme, {
-            x = pad + 12,
-            y = y + 7,
-            w = 1,
-            text = "",
-            font = SMLSIZE,
-            color = theme.color.textMuted,
-        })
-        state.rows[index] = row
-    end
-    state.messageLines = {}
-    for index = 1, 3 do
-        state.messageLines[index] = host.primitives.label(overlay, theme, {
-            x = pad,
-            y = top + (index - 1) * (font + 4),
-            w = width - 2 * pad,
-            text = "",
-            font = SMLSIZE,
-            color = theme.color.textMuted,
-        })
-    end
-    -- A topmost plane keeps touches in screen space (see aerogrid_menu.lua).
-    lvgl.box(overlay, { x = 0, y = 0, w = width, h = height, opacity = 0, scrollDir = 0 })
-end
-
-local function pageSize(state)
-    return #state.rows
-end
-
---- The names on the shown page, as far as the list reaches.
-local function pageNames(state)
-    local names, size, shown = state.names or {}, pageSize(state), {}
-    local first = state.page * size
-    for index = first + 1, math.min(#names, first + size) do
-        shown[#shown + 1] = names[index]
-    end
-    return shown
+    state.rowHeight = lvgl.UI_ELEMENT_HEIGHT or 32
+    state.rowWidth = width - 12
+    state.boxHeight = body - top - 4
+    state.box = lvgl.box(dialog, {
+        x = 8,
+        y = top,
+        w = width,
+        h = state.boxHeight,
+        scrollDir = lvgl.SCROLL_VER or 12,
+        scrollBar = true,
+        scrolled = function(_, y)
+            state.scrollY = y
+        end,
+    })
+    lvgl.hide(state.box)
 end
 
 local function resetArrows(state)
@@ -292,10 +249,20 @@ local function uncache(state, name)
     end
 end
 
-local function reserve(state, size, latest)
+--- Make room in the cache for `size` bytes beside the results held for the
+--- bar, except `adding` and those already cached.
+local function reserve(host, state, size, adding)
     local nav = state.nav
-    local held = latest and not latest.released
-    local needed = size + (held and (latest.savedSize or UNSAVED_BYTES) or 0)
+    local needed = size
+    for _, held in ipairs(heldResults(host)) do
+        local cached = held == adding
+        for _, entry in pairs(nav.cache) do
+            cached = cached or entry.result == held
+        end
+        if not (held.released or cached) then
+            needed = needed + (held.savedSize or UNSAVED_BYTES)
+        end
+    end
     local evicted = false
     while nav.recent[1] and nav.bytes + needed > CACHE_BYTES do
         uncache(state, nav.recent[1])
@@ -308,11 +275,18 @@ local function remember(host, state, selected)
     local nav = state.nav
     local name, size = selected.name, selected.size
     uncache(state, name)
-    local _, fits = reserve(state, size, deps.latest(host))
+    local _, fits = reserve(host, state, size, selected.result)
     if fits then
         nav.cache[name] = { result = selected.result, size = size }
         nav.bytes = nav.bytes + size
         nav.recent[#nav.recent + 1] = name
+    end
+end
+
+local function hideRow(row)
+    if not row.hidden then
+        lvgl.hide(row.button)
+        row.hidden = true
     end
 end
 
@@ -326,83 +300,122 @@ local function drop(state, name)
     state.headers[name] = nil
     resetArrows(state)
     if state.rows then
-        local last = math.max(0, (#names - 1) // pageSize(state))
-        state.page = math.min(state.page, last)
+        -- Rows from here on show the next flight up; the last one goes.
+        state.scan = math.min(state.scan, index)
+        local surplus = state.rows[#names + 1]
+        if surplus then
+            hideRow(surplus)
+        end
     end
     state.dirty = true
 end
 
-local function setVisible(object, visible)
-    if visible then
-        lvgl.show(object)
-    else
-        lvgl.hide(object)
+--- How many rows the dialog shows: the flights wanted so far.
+local function rowTarget(state)
+    return state.names and not state.message and math.min(#state.names, state.wanted) or 0
+end
+
+--- Whether scrolling has come within a view of the last row added.
+local function wantsMore(state)
+    local names = state.names
+    if not (names and state.box) or state.message or state.wanted >= #names or state.scan <= rowTarget(state) then
+        return false
     end
+    local bottom = state.wanted * (state.rowHeight + ROW_GAP)
+    return (state.scrollY or 0) + 2 * state.boxHeight >= bottom
 end
 
-local function setButton(host, control, enabled)
-    control.enabled = enabled
-    control.label:set({ color = enabled and host.theme.color.text or host.theme.color.textFaint })
+local function paintRow(host, state, index)
+    local color = host.theme.color
+    local name = state.names[index]
+    local header = state.headers[name]
+    local enabled = header ~= nil and not state.saving
+    local row = state.rows[index]
+    if row and row.name == name and row.header == header and row.enabled == enabled and not row.hidden then
+        return
+    end
+    if not row then
+        row = {}
+        local h = state.rowHeight
+        local textY = (h - 8 - host.themeBuilder.fontHeight(SMLSIZE)) // 2
+        row.button = lvgl.button(state.box, {
+            x = 0,
+            y = (index - 1) * (h + ROW_GAP),
+            w = state.rowWidth,
+            h = h,
+            text = "",
+            press = function()
+                if host.debriefHistory == state and row.enabled and not state.action and not state.closing then
+                    state.action = { kind = "menu", name = row.name, header = row.header }
+                end
+                return 0
+            end,
+        })
+        row.accent = lvgl.rectangle(row.button, { x = 0, y = textY, w = 4, h = h - 2 * textY - 8, filled = true })
+        row.left = lvgl.label(row.button, { x = 10, y = textY, w = 1, text = "", font = smallFont })
+        row.right = lvgl.label(row.button, { x = 10, y = textY, w = 1, text = "", font = smallFont })
+        state.rows[index] = row
+    elseif row.hidden then
+        lvgl.show(row.button)
+        row.hidden = nil
+    end
+    local left, right, accent, available = "", "", color.textFaint, false
+    if header == nil then
+        left = "..."
+    elseif header.reason then
+        left = view.dateText(archive.started(name)) or "Date unknown"
+        right = header.reason
+    else
+        local date = view.dateText(header.started) or "Date unknown"
+        left = header.flight and string.format("Flight %d  %s", header.flight, date) or date
+        right = host.servicesModule.clockText(math.max(0, header.duration // 100))
+        accent = color[LEVEL_COLORS[header.level]] or color.green
+        available = true
+    end
+    local measure = host.themeBuilder.measureText
+    local rightWidth = measure(SMLSIZE, right)
+    local rightX = state.rowWidth - 20 - rightWidth
+    -- Row text follows the radio's theme, like the rest of the dialog.
+    local disabled = lcd.getColor(COLOR_THEME_DISABLED)
+    local plain = enabled and lcd.getColor(COLOR_THEME_SECONDARY1) or disabled
+    row.right:set({
+        x = rightX,
+        w = rightWidth + 2,
+        text = right,
+        color = (available or header == nil) and plain or lcd.getColor(COLOR_THEME_WARNING),
+    })
+    row.left:set({
+        w = math.max(1, rightX - 14),
+        text = left,
+        color = available and plain or disabled,
+    })
+    row.accent:set({ color = accent })
+    row.name, row.header, row.enabled = name, header, enabled
 end
 
+--- Show the message, or the rows, and the saving status above them.
 local function render(host, state)
-    local color, measure = host.theme.color, host.themeBuilder.measureText
     local message = state.message
     if not message and state.names and #state.names == 0 then
         message = MESSAGES.empty
     end
-    local lines = message and wrap(host, message, state.width - 16) or {}
-    for index, label in ipairs(state.messageLines) do
-        label:set({ text = lines[index] or "" })
-    end
-    local names = message and {} or pageNames(state)
-    local saving, opening = state.saving, host.debriefSelected ~= nil
-    for index, row in ipairs(state.rows) do
-        local name = names[index]
-        local visible = name ~= nil
-        for _, object in ipairs({ row.background, row.accent, row.left, row.right }) do
-            setVisible(object, visible)
-        end
-        row.name, row.enabled = name, false
-        if visible then
-            local header = state.headers[name]
-            local left, right, accent, available = "", "", color.textFaint, false
-            if header == nil then
-                left = "..."
-            elseif header.reason then
-                left = view.dateText(archive.started(name)) or "Date unknown"
-                right = header.reason
-            else
-                local date = view.dateText(header.started) or "Date unknown"
-                left = header.flight and string.format("Flight %d  %s", header.flight, date) or date
-                right = host.servicesModule.clockText(math.max(0, header.duration // 100))
-                accent = color[LEVEL_COLORS[header.level]] or color.green
-                available = true
-            end
-            row.enabled = header ~= nil and not saving and not opening
-            local rightWidth = measure(SMLSIZE, right)
-            local rect = row.rect
-            row.right:set({
-                x = rect.x + rect.w - 12 - rightWidth,
-                w = rightWidth + 2,
-                text = right,
-                color = available and color.textMuted or color.amber,
-            })
-            row.left:set({ text = left, color = available and row.enabled and color.text or color.textFaint })
-            row.accent:set({ color = accent })
+    if state.shownMessage ~= (message or false) then
+        state.shownMessage = message or false
+        state.messageLabel:set({ text = message and table.concat(wrap(host, message, state.textWidth), "\n") or "" })
+        if message then
+            lvgl.show(state.messageLabel)
+            lvgl.hide(state.box)
+        else
+            lvgl.hide(state.messageLabel)
+            lvgl.show(state.box)
         end
     end
-    local total = state.names and #state.names or 0
-    local first = state.page * pageSize(state)
-    setButton(host, state.newer, not message and not opening and state.page > 0)
-    setButton(host, state.older, not message and not opening and first + pageSize(state) < total)
-    local status = ""
-    if saving then
-        status = "Saving a flight..."
-    elseif not message and total > 0 then
-        status = string.format("%d-%d of %d", first + 1, math.min(total, first + pageSize(state)), total)
+    local status = state.saving and "Saving a flight..." or ""
+    if state.shownStatus ~= status then
+        local width = host.themeBuilder.measureText(SMLSIZE, status)
+        state.status:set({ x = 8 + state.textWidth - width, w = width + 2, text = status })
+        state.shownStatus = status
     end
-    state.status:set({ text = status })
     state.dirty = nil
 end
 
@@ -473,10 +486,10 @@ local function removeFlight(host, state, name)
         return
     end
     damagedSet(host)[path] = nil
-    local latest = deps.latest(host)
-    if latest and latest.released and latest.savedPath == path then
-        -- A released latest can't be reloaded once its file is gone.
-        host.debriefFailure = latest
+    local bar = deps.bar(host)
+    if bar and bar.savedPath == path then
+        -- The flight on the bar goes with its file.
+        deps.setBar(host, nil)
     end
     drop(state, name)
     if state.lister then
@@ -547,23 +560,50 @@ local function liveName(state, result)
     end
 end
 
+--- Read headers and add or repaint rows, newest first, within `allowance`.
+local function advanceRows(host, state, allowance)
+    local spent, target = 0, rowTarget(state)
+    while state.scan <= target do
+        local index = state.scan
+        local name = state.names[index]
+        local header = state.headers[name]
+        local cost = ROW_COST + (header == nil and HEADER_COST or 0)
+        if spent > 0 and spent + cost > allowance then
+            return
+        end
+        spent = spent + cost
+        if header == nil then
+            header = readHeader(host, state, name)
+            if not header then
+                drop(state, name)
+                target = rowTarget(state)
+            else
+                state.headers[name] = header
+            end
+        end
+        if header then
+            paintRow(host, state, index)
+            state.scan = index + 1
+        end
+    end
+end
+
 --- Start decoding the selected file. If the estimate doesn't fit, the cached
---- flights go, then a saved latest; the flight is loaded even if it still
---- doesn't fit.
+--- flights go, then the saved flights held for the bar; the flight is loaded
+--- even if it still doesn't fit.
 local function load(host, state, selected)
     local nav, ops, path = state.nav, selected.ops, selected.path
     -- A step keeps only where it came from; the previous flight reopens if
     -- the step falls back to it.
     local from = nav.from
     if from and from.result then
-        local name = from.name or from.live and liveName(state, from.result)
-        nav.from = { name = name, path = from.path, live = from.live }
+        local name = from.name or liveName(state, from.result)
+        nav.from = { name = name, path = from.path or from.result.savedPath, live = from.live }
     end
     if host.debrief then
         view.destroy(host)
     end
-    local latest = deps.latest(host)
-    local evicted = reserve(state, selected.size, latest)
+    local evicted = reserve(host, state, selected.size)
     -- Current heap includes the held latest. File size estimates the extra
     -- decode and view heap: TX16S loads grew about 240 KiB plus 12 times the
     -- file's size, with some margin here.
@@ -571,17 +611,19 @@ local function load(host, state, selected)
     if evicted or collectgarbage("count") + extra > HEAP_KIB then
         collectgarbage()
     end
-    -- Still short: drop the whole cache and a saved latest together, then
-    -- collect once more. A latest without its file can't be read back, so it
-    -- stays. The flight loads even if it still doesn't fit.
+    -- Still short: drop the whole cache and the saved flights held for the
+    -- bar together, then collect once more. A result without its file can't
+    -- be read back, so it stays. The flight loads even if it still doesn't fit.
     if collectgarbage("count") + extra > HEAP_KIB then
         local freed = nav.recent[1] ~= nil
         while nav.recent[1] do
             uncache(state, nav.recent[1])
         end
-        if latest and latest.savedPath and not latest.released and ops.stat(latest.savedPath) then
-            latest.tiles, latest.marks, latest.released = nil, nil, true
-            freed = true
+        for _, held in ipairs(heldResults(host)) do
+            if held.savedPath and not held.released and ops.stat(held.savedPath) then
+                held.tiles, held.marks, held.released = nil, nil, true
+                freed = true
+            end
         end
         if freed then
             collectgarbage()
@@ -602,33 +644,31 @@ end
 local function choose(host, state, selected)
     host.debriefSelected = selected
     state.dirty = true
-    if state.rows then
-        host.debriefHistoryOverlay:set({ h = state.height - state.barHeight })
-    end
 end
 
---- Load the released latest again from its saved file.
-local function reloadLatest(host, state, latest)
+--- Load a released result again from its saved file.
+local function reload(host, state, result)
     state.ops, state.codec = state.ops or verifiedFile.operations(), state.codec or deps.codec()
     state.nav = state.nav or { cache = {}, recent = {}, bytes = 0 }
-    local path = latest.savedPath
+    local path = result.savedPath
     local info = state.ops.stat(path)
     local selected = {
-        name = state.folder and liveName(state, latest),
+        name = state.folder and liveName(state, result),
         path = path,
         ops = state.ops,
         progress = 0,
         size = math.max(1, info and info.size or 1),
-        live = true,
-        reload = latest,
+        live = result == deps.latest(host),
+        reload = result,
     }
     choose(host, state, selected)
     load(host, state, selected)
 end
 
-function history.browseLatest(host, result)
+--- Browse from the flight on the bar, opened or about to be reloaded.
+function history.browse(host, result)
     host.debriefBrowse = {
-        latest = result,
+        generation = deps.generation(host),
         pageRoot = host.page,
         layout = host.layoutName,
         modelFilename = modelFilename(),
@@ -639,9 +679,9 @@ function history.browseLatest(host, result)
     }
     local sheet = host.debrief
     if result.released and not (sheet and sheet.result == result and view.ready(sheet)) then
-        reloadLatest(host, host.debriefBrowse, result)
+        reload(host, host.debriefBrowse, result)
     else
-        host.debriefSelected = { opened = true, result = result, live = true }
+        host.debriefSelected = { opened = true, result = result, live = result == deps.latest(host) }
     end
 end
 
@@ -654,15 +694,17 @@ local function startOpen(host, state, name)
         return
     end
     state.nav = state.nav or { cache = {}, recent = {}, bytes = 0 }
-    local latest = deps.latest(host)
-    if latest and latest.savedPath == path and latest.released then
-        reloadLatest(host, state, latest)
-        return true
-    end
     local selected = { name = name, path = path, ops = ops, progress = 0, size = math.max(1, info.size or 1) }
-    if latest and latest.savedPath == path then
-        selected.result, selected.live, selected.progress = latest, true, 50
-    else
+    for _, held in ipairs(heldResults(host)) do
+        if held.savedPath == path then
+            if held.released then
+                reload(host, state, held)
+                return true
+            end
+            selected.result, selected.live, selected.progress = held, held == deps.latest(host), 50
+        end
+    end
+    if not selected.result then
         local cached = state.nav.cache[name]
         if cached then
             selected.result, selected.progress = cached.result, 50
@@ -676,24 +718,52 @@ local function startOpen(host, state, name)
     return true
 end
 
+--- Open a flight from the dialog: the dialog closes and the flight opens on
+--- the debrief bar, browsing with the names already listed.
+local function openFromDialog(host, state, name)
+    if not state.ops.stat(state.folder .. "/" .. name) then
+        drop(state, name)
+        return
+    end
+    closeDialog(host, state)
+    host.debriefHistory = nil
+    local browse = {
+        generation = deps.generation(host),
+        pageRoot = state.pageRoot,
+        layout = state.layout,
+        modelFilename = state.modelFilename,
+        width = state.width,
+        height = state.height,
+        headers = state.headers,
+        names = state.names,
+        folder = state.folder,
+        id = state.id,
+        ops = state.ops,
+        codec = state.codec,
+        saving = state.saving,
+        listedSaves = state.listedSaves,
+        pollAt = state.pollAt,
+    }
+    host.debriefBrowse = browse
+    if not startOpen(host, browse, name) then
+        host.debriefBrowse = nil
+    end
+end
+
+--- End browsing; the flight last opened stays on the bar.
 local function finishOpen(host, state)
+    releaseLatest(host, state)
     cancelOpen(host)
     state.nav, state.endBrowse = nil, nil
-    if state.rows then
-        host.debriefHistoryOverlay:set({ h = state.height })
-        lvgl.show(host.debriefHistoryOverlay)
-        state.dirty = true
-    else
-        host.debriefBrowse = nil
-        host.touchTapHandled = true
-    end
+    host.debriefBrowse = nil
+    host.touchTapHandled = true
 end
 
 local function cannotOpen(host, state, selected, reason, detail)
     local name, path = selected.name, selected.path
     local missing = path and not state.ops.stat(path)
     if selected.reload then
-        -- The released latest can't come back; its pill goes away.
+        -- The released result can't come back; its bar goes away.
         host.debriefFailure = selected.reload
     end
     if missing then
@@ -720,8 +790,8 @@ local function cannotOpen(host, state, selected, reason, detail)
         host.debriefSelected = { progress = 0, waiting = true }
     else
         finishOpen(host, state)
-        -- A deleted latest just goes; other failures are reported.
-        if selected.reload and not state.rows and not missing then
+        -- A deleted flight just goes; other failures are reported.
+        if selected.reload and not missing then
             error((path or "latest debrief") .. ": " .. reason, 0)
         end
     end
@@ -731,7 +801,7 @@ local ARROW = { [1] = "older", [-1] = "newer" }
 
 local function firstNeighbor(state, selected, direction)
     local names = state.names
-    local name = selected.name or selected.live and selected.result and liveName(state, selected.result)
+    local name = selected.name or selected.result and liveName(state, selected.result)
     if name then
         local index = archive.position(names, name)
         local listed = names[index] == name
@@ -812,7 +882,7 @@ local function advanceNavigation(host, state, allowance)
             else
                 finishOpen(host, state)
             end
-        elseif not startOpen(host, state, previous.name) then
+        elseif not (previous.name and startOpen(host, state, previous.name)) then
             finishOpen(host, state)
         end
     elseif candidate == true then
@@ -831,7 +901,7 @@ end
 local function advanceSelected(host, state, selected, allowance)
     local sheet = host.debrief
     if selected.result and selected.result.released and not (sheet and sheet.result == selected.result) then
-        reloadLatest(host, state, selected.result)
+        reload(host, state, selected.result)
         return
     end
     if selected.result then
@@ -840,13 +910,14 @@ local function advanceSelected(host, state, selected, allowance)
         elseif sheet and sheet.result == selected.result and host.debriefModule.ready(sheet) then
             host.debriefModule.open(host, selected.result)
             selected.opened = true
+            -- The bar keeps the last flight viewed.
+            if deps.bar(host) ~= selected.result then
+                deps.setBar(host, selected.result)
+            end
             state.nav.from, state.nav.direction = nil, nil
             resetArrows(state)
             if not selected.live then
                 remember(host, state, selected)
-            end
-            if state.rows then
-                lvgl.hide(host.debriefHistoryOverlay)
             end
         end
         return
@@ -864,12 +935,15 @@ local function advanceSelected(host, state, selected, allowance)
     local result, reason, detail = decoder:step(allowance)
     if result then
         state.ops.close(selected.handle)
-        local latest = selected.reload
-        if latest then
-            if latest.released then
-                latest.tiles, latest.marks, latest.released = result.tiles, result.marks, nil
+        local held = selected.reload
+        if held then
+            if held.released then
+                held.tiles, held.marks, held.released = result.tiles, result.marks, nil
             end
-            result = latest
+            result = held
+        else
+            -- A flight read from its file can be let go and read again.
+            result.savedPath, result.savedSize = selected.path, selected.size
         end
         -- The decoder's garbage is collected in the next step, before the
         -- view build sees the result.
@@ -898,7 +972,7 @@ function history.busy(host, now)
             if not (sheet and sheet.shown) then
                 return true
             end
-            if sheet.arrows and state.names and (nav.older == nil or nav.newer == nil) then
+            if state.names and (nav.older == nil or nav.newer == nil) then
                 return true
             end
         elseif selected.result then
@@ -916,14 +990,7 @@ function history.busy(host, now)
     if state.pollAt and (now or getTime()) >= state.pollAt then
         return true
     end
-    if state.rows and not selected then
-        for _, name in ipairs(pageNames(state)) do
-            if state.headers[name] == nil then
-                return true
-            end
-        end
-    end
-    return false
+    return state.rows ~= nil and (state.scan <= rowTarget(state) or wantsMore(state))
 end
 
 function history.advance(host, allowance)
@@ -939,11 +1006,7 @@ function history.advance(host, allowance)
     elseif state.action then
         local action = state.action
         state.action, state.rowPopup = nil, nil
-        if action == "newer" and state.page > 0 then
-            state.page, state.dirty = state.page - 1, true
-        elseif action == "older" and state.names and (state.page + 1) * pageSize(state) < #state.names then
-            state.page, state.dirty = state.page + 1, true
-        elseif type(action) == "table" and state.headers[action.name] == action.header then
+        if type(action) == "table" and state.headers[action.name] == action.header then
             local name, header = action.name, action.header
             for _, row in ipairs(state.rows) do
                 if row.name == name then
@@ -952,7 +1015,7 @@ function history.advance(host, allowance)
                     elseif action.kind == "menu" then
                         showRowMenu(host, state, name, header)
                     elseif action.kind == "Open" then
-                        startOpen(host, state, name)
+                        openFromDialog(host, state, name)
                     elseif action.kind == "Delete" then
                         confirmDelete(host, state, name, header)
                     elseif action.kind == "remove" then
@@ -984,7 +1047,7 @@ function history.advance(host, allowance)
                 relist(host, state)
             end
             if state.saving ~= saving then
-                state.saving, state.dirty = saving, true
+                state.saving, state.dirty, state.scan = saving, true, 1
             end
         end
     elseif not state.folder and not state.message then
@@ -1003,7 +1066,10 @@ function history.advance(host, allowance)
             state.names, state.lister, state.dirty = names, nil, true
             resetArrows(state)
             if state.rows then
-                state.page = math.min(state.page, math.max(0, (#names - 1) // pageSize(state)))
+                state.scan = 1
+                for index = #names + 1, #state.rows do
+                    hideRow(state.rows[index])
+                end
             end
         elseif done == nil then
             print("[AeroGrid] ERROR debrief history: " .. tostring(names))
@@ -1017,37 +1083,19 @@ function history.advance(host, allowance)
         else
             state.ops.remove(path)
         end
-    elseif selected and state.names and host.debrief.arrows then
+    elseif selected and state.names and host.debrief then
         local direction = nav.older == nil and 1 or nav.newer == nil and -1
         if direction then
             probe(host, state, selected, direction, allowance)
         end
-    elseif state.rows and state.names and not state.dirty then
-        local spent = 0
-        for _, name in ipairs(pageNames(state)) do
-            if state.headers[name] == nil then
-                if spent > 0 and spent + HEADER_COST > allowance then
-                    break
-                end
-                spent = spent + HEADER_COST
-                local header = readHeader(host, state, name)
-                if header then
-                    state.headers[name] = header
-                else
-                    drop(state, name)
-                    break
-                end
-                state.dirty = true
-            end
+    elseif state.rows and state.names and not state.message then
+        if wantsMore(state) then
+            state.wanted = state.wanted + BATCH
         end
+        advanceRows(host, state, allowance)
     end
     if state.rows and state.dirty and host.debriefHistory == state then
-        -- A hidden history is repainted when the pilot comes back to it.
-        if not (host.debriefSelected and host.debriefSelected.opened) then
-            render(host, state)
-        else
-            state.dirty = nil
-        end
+        render(host, state)
     elseif not state.rows then
         state.dirty = nil
     end
@@ -1056,57 +1104,14 @@ function history.advance(host, allowance)
     end
 end
 
-function history.handle(host, event, touch)
+function history.handle(host, event)
     local state = history.state(host)
     if not state then
         return false
     end
+    -- The dialog takes its own input; a flight that loads can be cancelled.
     if matches(event, "EVT_VIRTUAL_EXIT") or matches(event, "EVT_EXIT_BREAK") then
-        if state.rows and state.nav and state.nav.from then
-            state.endBrowse = true
-        else
-            state.closing = true
-        end
-    elseif host.debriefSelected then
-        -- While a flight loads only Close works.
-        if host.gesture.touch(event) then
-            local tap
-            state.press, tap = host.gesture.track(state.press, event, touch)
-            if tap then
-                if state.closeButton and inside(tap, state.closeButton.rect) then
-                    if state.nav and state.nav.from then
-                        state.endBrowse = true
-                    else
-                        state.closing = true
-                    end
-                end
-                host.touchTapHandled = true
-            end
-        end
-    elseif matches(event, "EVT_VIRTUAL_PREV") then
-        state.action = "newer"
-    elseif matches(event, "EVT_VIRTUAL_NEXT") then
-        state.action = "older"
-    elseif host.gesture.touch(event) then
-        local tap
-        state.press, tap = host.gesture.track(state.press, event, touch)
-        if tap then
-            if inside(tap, state.closeButton.rect) then
-                state.closing = true
-            elseif inside(tap, state.newer.rect) then
-                state.action = state.newer.enabled and "newer" or nil
-            elseif inside(tap, state.older.rect) then
-                state.action = state.older.enabled and "older" or nil
-            else
-                for _, row in ipairs(state.rows) do
-                    if row.enabled and inside(tap, row.rect) then
-                        state.action = { kind = "menu", name = row.name, header = state.headers[row.name] }
-                        break
-                    end
-                end
-            end
-            host.touchTapHandled = true
-        end
+        state.closing = true
     end
     return true
 end

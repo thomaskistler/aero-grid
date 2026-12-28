@@ -5,7 +5,9 @@
 --- EdgeTX sends no TAP when a press outlasts its tap time, and BREAK reports
 --- (0, 0), so a release taps at the point captured by FIRST. A press taps at
 --- most once; moving more than SLOP pixels or a long press cancels the tap.
-local gesture = { SLOP = 10 }
+--- LONG_PRESS is how long, in 10 ms ticks, a still press must last before
+--- AeroGrid acts on it as a long press. EdgeTX sends Lua no long-press event.
+local gesture = { SLOP = 10, LONG_PRESS = 150 }
 
 local function matches(event, name)
     local value = _G[name]

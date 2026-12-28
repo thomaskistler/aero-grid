@@ -349,14 +349,14 @@ local texts = labelsOf(state.ui.overlay)
 assert(has(texts, "FLIGHT DEBRIEF") and has(texts, "FLIGHT 42"), "header makes the flight the focal text")
 assert(has(texts, "NOV 17, 14:24 - Edge 540"), "header shows date and model as supporting text")
 assert(has(texts, "12:03"), "header shows the flight time")
-local arrows = assert(state.arrows)
-local clock
-for _, child in ipairs(arrows.newer.line.parent.children) do
-    if child.kind == "label" and child.properties.text == "12:03" then
-        clock = child.properties
-    end
-end
-assert(clock and arrows.older.x + arrows.older.w <= arrows.newer.x and arrows.newer.x + arrows.newer.w < clock.x)
+assert(not has(texts, "<") and not has(texts, ">"), "the header has no arrows")
+fixture.pump(context, 10)
+local bar = assert(context.debriefPill and context.debriefPill.ui)
+local olderX, newerX = bar.older.properties.pts[2][1], bar.newer.properties.pts[2][1]
+assert(
+    not bar.older.hidden and not bar.newer.hidden and olderX < bar.arrowWidth and newerX > state.width - bar.arrowWidth,
+    "older sits at the bar's left end, newer at its right"
+)
 assert(has(texts, "TILE 1") and has(texts, "3.48") and has(texts, "1,840"), "tiles show uppercase title and statistics")
 assert(current.tiles[1].config.title == "Tile 1", "display casing must not change saved titles")
 assert(has(labelsOf(state.items[1].box), "MAX ALTITUDE"), "a custom series name must not hide its statistic")
