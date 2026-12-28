@@ -1116,6 +1116,40 @@ if context.debrief.shown then
     closeDebrief()
 end
 
+-- A new latest that arrives during a hold, while a theme change rebuilds the
+-- dashboard, is neither dismissed nor dropped.
+tapBar()
+pumpUntil(function()
+    local sheet = context.debrief
+    return sheet and sheet.shown and not context.debriefHistoryModule.busy(context)
+end, "the debrief did not reopen")
+point = { x = context.zone.w // 2, y = 4 - context.debrief.offset }
+fixture.tick(5)
+callback(EVT_TOUCH_FIRST, point)
+assert(context.debriefHold, "the hold did not start")
+local holdStart = getTime()
+definition.update(context, { Layout = "Default", Theme = "modern-light" })
+local recorderNow
+pumpUntil(function()
+    recorderNow = context.serviceRuntime and context.serviceRuntime.byId.debrief
+    return recorderNow and recorderNow ~= live and not context.stage and not context.reloadState
+end, "the theme change did not finish")
+assert(getTime() - holdStart < context.gesture.LONG_PRESS, "the reload outlasted the hold")
+local arrived = files.decode(latestBytes)
+arrived.saveAttempted, arrived.saveError = true, "Cannot save the debrief."
+recorderNow.latest, recorderNow.generation = arrived, recorderNow.generation + 1
+while getTime() - holdStart <= context.gesture.LONG_PRESS + 10 do
+    fixture.tick(5)
+    callback()
+end
+input(EVT_TOUCH_BREAK, point)
+pumpUntil(function()
+    local sheet = context.debrief
+    return recorderNow:result() ~= arrived
+        or pillText() and sheet and sheet.result == arrived and context.debriefModule.ready(sheet)
+end, "the new latest did not take the bar")
+assert(recorderNow:result() == arrived, "a hold dismissed the new latest that arrived during it")
+
 -- A recreated recorder with the same generation drops the bar's flight.
 state = open()
 opened = openFromHistory()
@@ -1126,7 +1160,7 @@ context.serviceRuntime.byId.debrief = {
 }
 barGone("a recreated recorder left the flight on the bar")
 assert(not context.debriefBar, "a recreated recorder keeps the bar's flight")
-context.serviceRuntime.byId.debrief = live
+context.serviceRuntime.byId.debrief = recorderNow
 
 -- The history closes once Model settings no longer own the debriefs.
 state = open()
