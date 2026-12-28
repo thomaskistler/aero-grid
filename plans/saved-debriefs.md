@@ -221,11 +221,13 @@ Each phase leaves AeroGrid working and ends with its tests, `make format`,
 9. **Deleting.** Done in #283.
 10. **Header arrows and browsing cache.** Done in #284.
 11. **History dialog and debrief bar.** Replace the paged overlay with an
-    EdgeTX dialog that fills in flights newest first as headers are read.
-    **Open** puts the flight on the debrief bar, which keeps whichever flight
-    was opened or stepped to until it goes away. Move the arrows to the ends
-    of the bar on an open debrief, and dismiss the bar with a long press.
-    Check memory and callback cost with a long history on the simulator.
+    EdgeTX dialog that fills in flights newest first as headers are read,
+    20 rows at a time as scrolling needs them. **Open** puts the flight on
+    the debrief bar, which keeps whichever flight was opened or stepped to
+    until it goes away. Move the arrows to the ends of the bar on an open
+    debrief, and dismiss the bar with a 1.5 s long press; every AeroGrid long
+    press uses 1.5 s. Check memory and callback cost with a long history on
+    the simulator.
 
 ### Finish
 
