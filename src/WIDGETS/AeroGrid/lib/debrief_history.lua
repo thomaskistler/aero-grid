@@ -37,10 +37,6 @@ local function matches(event, name)
     return _G[name] ~= nil and event == _G[name]
 end
 
-local function smallFont()
-    return SMLSIZE
-end
-
 local function damagedSet(host)
     local factory = host.flightFactory or host
     factory.debriefDamaged = factory.debriefDamaged or {}
@@ -200,15 +196,15 @@ function history.open(host)
     local body = math.floor(zone.h * 0.8) - (lvgl.UI_ELEMENT_HEIGHT or 32)
     local top = 4 + line
     state.textWidth, state.lineHeight = width, line
-    lvgl.label(dialog, { x = 8, y = 4, w = width, h = line, text = modelName(), font = smallFont })
-    state.status = lvgl.label(dialog, { x = 8, y = 4, w = 1, h = line, text = "", font = smallFont })
+    lvgl.label(dialog, { x = 8, y = 4, w = width, h = line, text = modelName(), font = SMLSIZE })
+    state.status = lvgl.label(dialog, { x = 8, y = 4, w = 1, h = line, text = "", font = SMLSIZE })
     state.messageLabel = lvgl.label(dialog, {
         x = 8,
         y = top,
         w = width,
         h = body - top - 4,
         text = "",
-        font = smallFont,
+        font = SMLSIZE,
     })
     state.rowHeight = lvgl.UI_ELEMENT_HEIGHT or 32
     state.rowWidth = width - 12
@@ -352,8 +348,8 @@ local function paintRow(host, state, index)
             end,
         })
         row.accent = lvgl.rectangle(row.button, { x = 0, y = textY, w = 4, h = h - 2 * textY - 8, filled = true })
-        row.left = lvgl.label(row.button, { x = 10, y = textY, w = 1, text = "", font = smallFont })
-        row.right = lvgl.label(row.button, { x = 10, y = textY, w = 1, text = "", font = smallFont })
+        row.left = lvgl.label(row.button, { x = 10, y = textY, w = 1, text = "", font = SMLSIZE })
+        row.right = lvgl.label(row.button, { x = 10, y = textY, w = 1, text = "", font = SMLSIZE })
         state.rows[index] = row
     elseif row.hidden then
         lvgl.show(row.button)

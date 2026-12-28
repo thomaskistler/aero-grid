@@ -965,6 +965,110 @@ end, "arming must close a browse and drop the bar")
 fixture.radio.logicalSwitches[1] = false
 fixture.radio.rssi = 80
 
+-- A flight opened from the history while a new one is being captured gives
+-- way to the new latest once it's saved.
+fixture.radio.logicalSwitches[1] = true
+pumpUntil(function()
+    return context.flightBroker.state.active
+end, "the flight did not start")
+for _ = 1, 30 do
+    fixture.tick(5)
+    callback()
+end
+state = open()
+-- Hold the capture, with no slots for its work, until the flight is opened.
+local capture, stalled = recorder.update, true
+function recorder:update(now, slots)
+    if stalled then
+        if self.job then
+            return 1, true
+        end
+        return capture(self, now, 0)
+    end
+    return capture(self, now, slots)
+end
+fixture.radio.logicalSwitches[1], fixture.radio.rssi = false, 0
+pumpUntil(function()
+    return recorder.job
+end, "the capture did not start")
+local function openFromHistory()
+    choose(rows(state)[2], "Open")
+    pumpUntil(function()
+        local sheet = context.debrief
+        return sheet
+            and sheet.shown
+            and context.debriefBar
+            and sheet.result == context.debriefBar.result
+            and not context.debriefHistoryModule.busy(context)
+    end, "the flight did not open from the history")
+    return context.debrief.result
+end
+local opened = openFromHistory()
+assert(recorder.job, "the flight opened while the new one was captured")
+stalled = false
+recorder.update = nil
+pumpUntil(function()
+    local latest, sheet = recorder:result(), context.debrief
+    return latest and latest.savedPath and pillText() and sheet and sheet.result == latest and not sheet.shown
+end, "the new latest did not take the bar")
+assert(opened ~= recorder:result() and not context.debriefBrowse, "the opened flight gave way")
+local capturedPath = recorder:result().savedPath
+fixture.radio.rssi = 80
+
+-- Holding an arrow of the open bar doesn't dismiss it.
+state = open()
+opened = openFromHistory()
+local arrow = { x = context.debriefPill.ui.x, y = -context.debrief.offset }
+fixture.tick(5)
+callback(EVT_TOUCH_FIRST, arrow)
+for _ = 1, 40 do
+    fixture.tick(5)
+    callback()
+end
+assert(context.debrief.shown and pillText(), "a hold on an arrow dismissed the bar")
+input(EVT_TOUCH_BREAK, arrow)
+pumpUntil(function()
+    local sheet = context.debrief
+    return sheet and sheet.shown and not context.debriefHistoryModule.busy(context)
+end, "the arrow release did not settle")
+assert(pillText() and context.debriefBar and context.debriefBar.result, "the bar stays after a hold on an arrow")
+opened = context.debrief.result
+closeDebrief()
+
+-- The bar's flight goes on a session reset, a model change and a layout
+-- change.
+local function barGone(message)
+    pumpUntil(function()
+        local sheet = context.debrief
+        return not pillText() or sheet and sheet.result ~= opened and context.debriefModule.ready(sheet)
+    end, message)
+end
+context.sessionResetPending = true
+barGone("a session reset left the flight on the bar")
+local function relinked()
+    pumpUntil(function()
+        local owner = context.flightBroker
+        return not context.stage and not context.reloadState and owner and owner:debriefOwner() == "owned"
+    end, "model settings did not link again")
+end
+state = open()
+opened = openFromHistory()
+closeDebrief()
+local modelFile = fixture.radio.modelFilename
+fixture.radio.modelFilename = "other.yml"
+barGone("a model change left the flight on the bar")
+fixture.radio.modelFilename = modelFile
+relinked()
+state = open()
+opened = openFromHistory()
+closeDebrief()
+fixture.writeFile(path .. "layouts/Other.yaml", layout)
+definition.update(context, { Layout = "Other", Theme = "modern-dark" })
+barGone("a layout change left the flight on the bar")
+definition.update(context, { Layout = "Default", Theme = "modern-dark" })
+relinked()
+os.remove(capturedPath)
+
 -- The history closes once Model settings no longer own the debriefs.
 state = open()
 local broker = context.flightFactory.broker

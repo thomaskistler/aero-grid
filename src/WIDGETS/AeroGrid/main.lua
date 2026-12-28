@@ -1269,13 +1269,15 @@ end
 
 --- The flight on the debrief bar: the last one opened from the history or
 --- stepped to, or nothing once dismissed, until the latest debrief is
---- replaced or cleared, or the model or layout changes. Otherwise the latest.
+--- replaced or cleared, the recorder is recreated, or the model or layout
+--- changes. Otherwise the latest.
 local function debriefBarResult(context)
     local bar = context.debriefBar
     if
         bar
         and (
-            bar.generation ~= debriefGeneration(context)
+            bar.service ~= debriefRecorder(context)
+            or bar.generation ~= debriefGeneration(context)
             or bar.modelFilename ~= modelFilename()
             or bar.layout ~= context.layoutName
         )
@@ -1292,6 +1294,7 @@ end
 local function setDebriefBar(context, result)
     context.debriefBar = {
         result = result,
+        service = debriefRecorder(context),
         generation = debriefGeneration(context),
         modelFilename = modelFilename(),
         layout = context.layoutName,
@@ -2875,6 +2878,11 @@ local function inputStep(task)
         -- The menu took this press's tap; its trailing TAP must not reach panels.
         context.touchTapHandled = true
         return
+    end
+    -- A hold ends with the view or flight it started on.
+    local hold, sheet = context.debriefHold, context.debrief
+    if hold and not (sheet == hold.view and sheet.shown and sheet.result == hold.result) then
+        context.debriefHold = nil
     end
     -- Hold timing uses arrival time, not the deferred grant's time.
     if

@@ -1051,7 +1051,7 @@ function view.handle(host, event, touch)
             host.debriefHold = point.x
                     and view.barHit(host, point)
                     and arrowHit(host, state, point) == nil
-                    and { started = host.inputTime or getTime() }
+                    and { started = host.inputTime or getTime(), view = state, result = state.result }
                 or nil
         elseif matches(event, "EVT_TOUCH_SLIDE") then
             state.press = host.gesture.track(state.press, event, touch)
@@ -1074,7 +1074,12 @@ function view.handle(host, event, touch)
             local tap
             state.press, tap = host.gesture.track(state.press, event, touch)
             local hold = host.debriefHold
-            if hold and (host.inputTime or getTime()) - hold.started >= host.gesture.LONG_PRESS then
+            if
+                hold
+                and hold.view == state
+                and hold.result == state.result
+                and (host.inputTime or getTime()) - hold.started >= host.gesture.LONG_PRESS
+            then
                 -- Released after the hold time before it was polled.
                 host.debriefDismiss, tap = true, nil
             end

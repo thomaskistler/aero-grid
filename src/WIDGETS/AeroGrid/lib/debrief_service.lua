@@ -556,7 +556,7 @@ local function capture(self, slots, used)
                     self.latest = nil
                     self.saving = { result = result, job = self.submit(result) }
                 else
-                    self.latest = result
+                    self.latest, self.generation = result, self.generation + 1
                 end
                 break
             end
@@ -610,7 +610,7 @@ function debrief:update(now, slots)
             saving.result.saveAttempted, saving.result.saveError = true, saving.job.error
             saving.result.savedPath = not saving.job.error and saving.job.filename or nil
             saving.result.savedSize = saving.result.savedPath and saving.job.size or nil
-            self.latest = saving.result
+            self.latest, self.generation = saving.result, self.generation + 1
         end
         self.due = now + 1
         return 1
