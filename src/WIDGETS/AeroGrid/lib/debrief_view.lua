@@ -296,6 +296,17 @@ local function panel(host, parent, rect, level)
     return card.root, presentation
 end
 
+local function headerArrow(parent, x, y, w, h, direction, color)
+    local middleX, middleY = x + w // 2, y + h // 2
+    local inner, outer = middleX - direction * 3, middleX + direction * 3
+    local line = lvgl.line(parent, {
+        pts = { { inner, middleY - 5 }, { outer, middleY }, { inner, middleY + 5 } },
+        color = color,
+        thickness = 2,
+    })
+    return { line = line, x = x, y = y, w = w, h = h, enabled = false }
+end
+
 local function buildHeader(host, state, parent)
     local theme, measure = host.theme, host.themeBuilder.measureText
     local fontHeight = host.themeBuilder.fontHeight
@@ -342,10 +353,21 @@ local function buildHeader(host, state, parent)
     })
     local flight = type(result.flight) == "number" and string.format("FLIGHT %d", result.flight) or "FLIGHT"
     local flightText, flightFont = host.themeBuilder.fitHeading(flight, textWidth, MIDSIZE, SMLSIZE)
+    local flightY = y + fontHeight(SMLSIZE)
+    local flightWidth = measure(flightFont, flightText)
+    local arrowHeight = fontHeight(MIDSIZE)
+    local arrowWidth = math.max(24, arrowHeight)
+    if flightText == flight and flightWidth + 4 + 2 * arrowWidth <= textWidth then
+        local arrowX = x + flightWidth + 4
+        state.arrows = {
+            older = headerArrow(box, arrowX, flightY, arrowWidth, arrowHeight, -1, color.textFaint),
+            newer = headerArrow(box, arrowX + arrowWidth, flightY, arrowWidth, arrowHeight, 1, color.textFaint),
+        }
+    end
     host.primitives.label(box, theme, {
         x = x,
-        y = y + fontHeight(SMLSIZE),
-        w = textWidth,
+        y = flightY,
+        w = state.arrows and flightWidth + 2 or textWidth,
         text = flightText,
         font = flightFont,
         color = color.text,
@@ -383,6 +405,22 @@ local function buildHeader(host, state, parent)
                 color = color.amber,
             })
         end
+    end
+end
+
+function view.navigation(host, older, newer)
+    local arrows = host.debrief and host.debrief.arrows
+    if not arrows then
+        return
+    end
+    local color = host.theme.color
+    if arrows.older.enabled ~= older then
+        arrows.older.line:set({ color = older and color.text or color.textFaint })
+        arrows.older.enabled = older
+    end
+    if arrows.newer.enabled ~= newer then
+        arrows.newer.line:set({ color = newer and color.text or color.textFaint })
+        arrows.newer.enabled = newer
     end
 end
 
@@ -807,15 +845,19 @@ function view.advance(host, allowance)
             return
         end
     end
+    local complete = true
     for _, item in ipairs(state.items) do
         if allowance < view.TRACE_CALL_COST + view.PAINT_COST then
             return
         end
         if not item.complete then
-            local painted, complete = item.renderer:paintTraces((allowance - view.TRACE_CALL_COST) // view.PAINT_COST)
+            local painted, done = item.renderer:paintTraces((allowance - view.TRACE_CALL_COST) // view.PAINT_COST)
             allowance = allowance - painted * view.PAINT_COST - view.TRACE_CALL_COST
-            item.complete = complete
+            item.complete, complete = done, complete and done
         end
+    end
+    if complete then
+        host.chartColumnsRenderer.releaseTraces()
     end
 end
 
@@ -947,7 +989,7 @@ function view.detach(state)
         lvgl.hide(state.ui.overlay)
     end
     state.ui, state.shown, state.closing, state.press, state.reveal = nil, false, nil, nil, 0
-    state.bar = nil
+    state.bar, state.arrows = nil, nil
     state.dragY, state.dragged = nil, nil
     for _, item in ipairs(state.items) do
         item.built, item.complete, item.box, item.renderer, item.shade = nil, nil, nil, nil, nil
@@ -990,6 +1032,25 @@ local function step(host, state, direction)
     wake(host, state)
 end
 
+local function arrowHit(state, touch)
+    local arrows = state.arrows
+    if not arrows then
+        return
+    end
+    local y = touch.y - (state.barHeight + view.TOP + state.travel - state.reveal - state.offset)
+    for key, arrow in pairs(arrows) do
+        if
+            arrow.enabled
+            and touch.x >= arrow.x
+            and touch.x < arrow.x + arrow.w
+            and y >= arrow.y
+            and y < arrow.y + arrow.h
+        then
+            return key == "older" and 1 or -1
+        end
+    end
+end
+
 function view.handle(host, event, touch)
     local state = host.debrief
     if not state or not state.shown then
@@ -1020,6 +1081,11 @@ function view.handle(host, event, touch)
             state.press, tap = host.gesture.track(state.press, event, touch)
             if tap and view.barHit(host, tap) then
                 view.hide(host)
+            elseif tap then
+                local direction = arrowHit(state, tap)
+                if direction then
+                    host.debriefHistoryModule.step(host, direction)
+                end
             end
             if matches(event, "EVT_TOUCH_BREAK") or matches(event, "EVT_TOUCH_TAP") then
                 state.dragY, state.dragged = nil, nil
@@ -1066,6 +1132,11 @@ end
 --- Keep the latest debrief discoverable in a full-width bottom bar.
 function view.pill(host, fullscreen, progress)
     local zone, layer, pill = host.zone, host.pillLayer, host.debriefPill
+    if not layer and fullscreen ~= nil and host.debriefViewport and not host.debriefCleared then
+        -- A released latest debrief keeps its bar after its view is gone.
+        layer = lvgl.box(host.debriefViewport, { x = 0, y = 0, w = 1, h = 1, scrollDir = 0 })
+        host.pillLayer = layer
+    end
     if not pill then
         pill = {}
         host.debriefPill = pill
@@ -1214,16 +1285,23 @@ end
 function view.barHit(host, touch)
     local bar, state = host.debriefPill, host.debrief
     local ui = bar and bar.fullscreen == true and bar.ui
-    local y = state and state.travel - state.reveal - (state.shown and state.offset or 0) or 0
-    return ui
-        and state
-        and view.ready(state)
-        and type(touch.x) == "number"
-        and type(touch.y) == "number"
-        and touch.x >= ui.x
-        and touch.x < ui.x + ui.w
-        and touch.y >= y
-        and touch.y < y + state.barHeight
+    if not ui or type(touch.x) ~= "number" or type(touch.y) ~= "number" then
+        return false
+    end
+    local y, h
+    if state then
+        if not view.ready(state) then
+            return false
+        end
+        y, h = state.travel - state.reveal - (state.shown and state.offset or 0), state.barHeight
+    elseif not ui.progress then
+        -- A released latest debrief keeps a ready bar with no view behind it.
+        h = host.themeBuilder.fontHeight(SMLSIZE) + 4
+        y = host.zone.h - h
+    else
+        return false
+    end
+    return touch.x >= ui.x and touch.x < ui.x + ui.w and touch.y >= y and touch.y < y + h
 end
 
 --- Open the fully built view where it was last scrolled.

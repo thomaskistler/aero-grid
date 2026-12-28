@@ -1138,8 +1138,32 @@ function support.lvgl()
         return lines * height, lines
     end
 
+    --- EdgeTX copies `pts` into a C array (LvglWidgetLine::getPts reads
+    --- lua_rawlen points), so later changes to the Lua table don't show.
+    local function copyPoints(properties)
+        -- The firmware copies in C; keep the copy off instruction counts.
+        local hook, mask, count = debug.gethook()
+        debug.sethook()
+        local copy, points = {}, {}
+        for key, value in pairs(properties) do
+            copy[key] = value
+        end
+        for index = 1, rawlen(properties.pts) do
+            local point = properties.pts[index]
+            points[index] = { point[1], point[2] }
+        end
+        copy.pts = points
+        if hook then
+            debug.sethook(hook, mask, count)
+        end
+        return copy
+    end
+
     local function setChecked(object, changes)
         assertUsable(object)
+        if changes.pts then
+            changes = copyPoints(changes)
+        end
         rawset(object, "writes", object.writes + 1)
         checkProperties(object.kind, changes)
         -- EdgeTX v2.12.4 LvglParamFuncOrValue::parse overwrites the registry
@@ -1176,6 +1200,9 @@ function support.lvgl()
     --- thing being measured.
     local function setUnchecked(object, changes)
         assertUsable(object)
+        if changes.pts then
+            changes = copyPoints(changes)
+        end
         for key, value in pairs(changes) do
             object.properties[key] = value
         end
@@ -1198,6 +1225,9 @@ function support.lvgl()
     end
 
     local function newObject(kind, parent, properties)
+        if properties.pts then
+            properties = copyPoints(properties)
+        end
         if validateProperties then
             checkProperties(kind, properties)
         end

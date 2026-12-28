@@ -59,12 +59,29 @@ function archive.parse(name)
     if stamp then
         return stamp, 1
     end
+
     local suffix
     stamp, suffix = string.match(name, "^" .. STAMP .. "%-([1-9]%d*)%.bin$")
     local n = tonumber(suffix)
     if n and n >= 2 and n <= 999999999 then
         return stamp, n
     end
+end
+
+--- Insertion position in a newest-first list, whether or not the name is present.
+function archive.position(names, name)
+    local stamp, suffix = archive.parse(name)
+    local first, last = 1, #names + 1
+    while first < last do
+        local middle = (first + last) // 2
+        local other, n = archive.parse(names[middle])
+        if other > stamp or other == stamp and n > suffix then
+            first = middle + 1
+        else
+            last = middle
+        end
+    end
+    return first
 end
 
 -- Rough relative costs of one dir() entry and one fstat, standing in for the

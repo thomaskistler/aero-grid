@@ -246,7 +246,7 @@ function module.new(dependencies)
         context.logViewer = nil
         context.logOverlay = nil
         if context.debriefHistoryModule then
-            context.debriefHistoryModule.release(context)
+            context.debriefHistoryModule.release(context, true)
         end
         context.debriefHistoryOverlay = nil
         context.debriefOverlay = nil
