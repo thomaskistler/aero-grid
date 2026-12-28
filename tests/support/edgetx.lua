@@ -1104,9 +1104,8 @@ function support.lvgl()
         end
 
         local heights = firmware.FONT_HEIGHT
-        -- A numeric font is its own key; a function font is called.
         local font = properties.font
-        local height = heights[font] or font and heights[font()] or heights[firmware.SMLSIZE]
+        local height = type(font) == "function" and heights[font()] or heights[font] or heights[firmware.SMLSIZE]
 
         -- firmware: a width of zero, or none at all, is not zero. `parseParam`
         -- turns `w == 0` into `LV_SIZE_CONTENT` (`lua/lua_lvgl_widget.cpp`) and a

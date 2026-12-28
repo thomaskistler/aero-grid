@@ -1062,12 +1062,71 @@ relinked()
 state = open()
 opened = openFromHistory()
 closeDebrief()
+-- A layout change also replaces the recorder, so the old bar is given the
+-- new recorder and generation: only its layout tells it apart.
+local stale = context.debriefBar
 fixture.writeFile(path .. "layouts/Other.yaml", layout)
 definition.update(context, { Layout = "Other", Theme = "modern-dark" })
+relinked()
+local other = context.serviceRuntime.byId.debrief
+stale.service, stale.generation = other, other.generation
+context.debriefBar = stale
 barGone("a layout change left the flight on the bar")
+assert(not context.debriefBar, "a layout change keeps the bar's flight")
 definition.update(context, { Layout = "Default", Theme = "modern-dark" })
 relinked()
 os.remove(capturedPath)
+
+local live = context.serviceRuntime.byId.debrief
+
+-- A hold ends with the view it started on: a view rebuilt during the hold
+-- isn't dismissed.
+local function publish()
+    local result = files.decode(latestBytes)
+    result.saveAttempted, result.saveError = true, "Cannot save the debrief."
+    live.latest, live.generation = result, live.generation + 1
+    pumpUntil(function()
+        local sheet = context.debrief
+        return pillText() and sheet and sheet.result == result and context.debriefModule.ready(sheet)
+    end, "the published latest did not take the bar")
+    return result
+end
+local latestShown = publish()
+tapBar()
+waitFlight(15)
+point = { x = context.zone.w // 2, y = 4 - context.debrief.offset }
+fixture.tick(5)
+callback(EVT_TOUCH_FIRST, point)
+assert(context.debriefHold, "the hold did not start")
+local held = context.debrief
+held.stale = true
+pumpUntil(function()
+    return context.debrief ~= held
+end, "the held view was not rebuilt")
+fixture.tick(150)
+callback()
+input(EVT_TOUCH_BREAK, point)
+pumpUntil(function()
+    local sheet = context.debrief
+    return live:result() ~= latestShown
+        or sheet and sheet.result == latestShown and context.debriefModule.ready(sheet) and pillText()
+end, "the rebuilt view did not return")
+assert(live:result() == latestShown and not context.debriefBar, "a hold from a rebuilt view dismissed the flight")
+if context.debrief.shown then
+    closeDebrief()
+end
+
+-- A recreated recorder with the same generation drops the bar's flight.
+state = open()
+opened = openFromHistory()
+closeDebrief()
+context.serviceRuntime.byId.debrief = {
+    generation = context.debriefBar.generation,
+    result = function() end,
+}
+barGone("a recreated recorder left the flight on the bar")
+assert(not context.debriefBar, "a recreated recorder keeps the bar's flight")
+context.serviceRuntime.byId.debrief = live
 
 -- The history closes once Model settings no longer own the debriefs.
 state = open()
