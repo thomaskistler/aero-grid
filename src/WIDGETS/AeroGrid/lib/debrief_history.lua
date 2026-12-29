@@ -18,11 +18,6 @@ local HEADER_COST = 900
 local ROW_COST = 1200
 -- Rows added at a time: on opening, then whenever scrolling nears the last one.
 local BATCH = 20
-local CACHE_BYTES = 160 * 1024
-local UNSAVED_BYTES = 96 * 1024
--- TX16S measurements: reserve room below the combined firmware limit for
--- other Lua states, transient allocations, and the next decode/build step.
-local HEAP_KIB = 5600
 local MESSAGES = {
     pending = "Linking model settings...",
     none = "Save Model settings once to keep a debrief history for this model.",
@@ -88,8 +83,7 @@ function history.state(host)
     return host.debriefHistory or host.debriefBrowse
 end
 
---- Results held in memory besides the browsing cache: the flight on the bar
---- and the latest debrief.
+--- Results held in memory: the flight on the bar and the latest debrief.
 local function heldResults(host)
     local bar, latest = deps.bar(host), deps.latest(host)
     local held = { bar }
@@ -238,55 +232,6 @@ local function resetArrows(state)
     end
 end
 
-local function uncache(state, name)
-    local nav = state.nav
-    local entry = nav and nav.cache[name]
-    if entry then
-        nav.bytes = nav.bytes - entry.size
-        nav.cache[name] = nil
-        for index, cached in ipairs(nav.recent) do
-            if cached == name then
-                table.remove(nav.recent, index)
-                break
-            end
-        end
-    end
-end
-
---- Make room in the cache for `size` bytes beside the results held for the
---- bar, except `adding` and those already cached.
-local function reserve(host, state, size, adding)
-    local nav = state.nav
-    local needed = size
-    for _, held in ipairs(heldResults(host)) do
-        local cached = held == adding
-        for _, entry in pairs(nav.cache) do
-            cached = cached or entry.result == held
-        end
-        if not (held.released or cached) then
-            needed = needed + (held.savedSize or UNSAVED_BYTES)
-        end
-    end
-    local evicted = false
-    while nav.recent[1] and nav.bytes + needed > CACHE_BYTES do
-        uncache(state, nav.recent[1])
-        evicted = true
-    end
-    return evicted, needed <= CACHE_BYTES
-end
-
-local function remember(host, state, selected)
-    local nav = state.nav
-    local name, size = selected.name, selected.size
-    uncache(state, name)
-    local _, fits = reserve(host, state, size, selected.result)
-    if fits then
-        nav.cache[name] = { result = selected.result, size = size }
-        nav.bytes = nav.bytes + size
-        nav.recent[#nav.recent + 1] = name
-    end
-end
-
 local function hideRow(row)
     if not row.hidden then
         lvgl.hide(row.button)
@@ -300,7 +245,6 @@ local function drop(state, name)
     if names[index] == name then
         table.remove(names, index)
     end
-    uncache(state, name)
     state.headers[name] = nil
     resetArrows(state)
     if state.rows then
@@ -641,9 +585,8 @@ local function advanceRows(host, state, allowance)
     end
 end
 
---- Start decoding the selected file. If the estimate doesn't fit, the cached
---- flights go, then the saved flights held for the bar; the flight is loaded
---- even if it still doesn't fit.
+--- Start decoding the selected file. Only the bar's flight is held, so a
+--- saved flight that can be read back lets go of its charts first.
 local function load(host, state, selected)
     local nav, ops, path = state.nav, selected.ops, selected.path
     -- A step keeps only where it came from; the previous flight reopens if
@@ -656,32 +599,12 @@ local function load(host, state, selected)
     if host.debrief then
         view.destroy(host)
     end
-    local evicted = reserve(host, state, selected.size)
-    -- Current heap includes the held latest. File size estimates the extra
-    -- decode and view heap: TX16S loads grew about 240 KiB plus 12 times the
-    -- file's size, with some margin here.
-    local extra = 256 + selected.size * 14 / 1024
-    if evicted or collectgarbage("count") + extra > HEAP_KIB then
-        collectgarbage()
-    end
-    -- Still short: drop the whole cache and the saved flights held for the
-    -- bar together, then collect once more. A result without its file can't
-    -- be read back, so it stays. The flight loads even if it still doesn't fit.
-    if collectgarbage("count") + extra > HEAP_KIB then
-        local freed = nav.recent[1] ~= nil
-        while nav.recent[1] do
-            uncache(state, nav.recent[1])
-        end
-        for _, held in ipairs(heldResults(host)) do
-            if held.savedPath and not held.released and ops.stat(held.savedPath) then
-                held.tiles, held.marks, held.released = nil, nil, true
-                freed = true
-            end
-        end
-        if freed then
-            collectgarbage()
+    for _, held in ipairs(heldResults(host)) do
+        if held.savedPath and not held.released and ops.stat(held.savedPath) then
+            held.tiles, held.marks, held.released = nil, nil, true
         end
     end
+    collectgarbage()
     selected.handle = ops.open(path, "r")
     local function read(limit)
         return ops.read(selected.handle, limit)
@@ -702,7 +625,7 @@ end
 --- Load a released result again from its saved file.
 local function reload(host, state, result)
     state.ops, state.codec = state.ops or verifiedFile.operations(), state.codec or deps.codec()
-    state.nav = state.nav or { cache = {}, recent = {}, bytes = 0 }
+    state.nav = state.nav or {}
     local path = result.savedPath
     local info = state.ops.stat(path)
     local selected = {
@@ -728,7 +651,7 @@ function history.browse(host, result)
         width = host.zone.w,
         height = host.zone.h,
         headers = {},
-        nav = { cache = {}, recent = {}, bytes = 0 },
+        nav = {},
     }
     local sheet = host.debrief
     if result.released and not (sheet and sheet.result == result and view.ready(sheet)) then
@@ -746,7 +669,7 @@ local function startOpen(host, state, name)
         drop(state, name)
         return
     end
-    state.nav = state.nav or { cache = {}, recent = {}, bytes = 0 }
+    state.nav = state.nav or {}
     local selected = { name = name, path = path, ops = ops, progress = 0, size = math.max(1, info.size or 1) }
     for _, held in ipairs(heldResults(host)) do
         if held.savedPath == path then
@@ -757,17 +680,10 @@ local function startOpen(host, state, name)
             selected.result, selected.live, selected.progress = held, held == deps.latest(host), 50
         end
     end
-    if not selected.result then
-        local cached = state.nav.cache[name]
-        if cached then
-            selected.result, selected.progress = cached.result, 50
-        else
-            choose(host, state, selected)
-            load(host, state, selected)
-            return true
-        end
-    end
     choose(host, state, selected)
+    if not selected.result then
+        load(host, state, selected)
+    end
     return true
 end
 
@@ -833,7 +749,6 @@ local function cannotOpen(host, state, selected, reason, detail)
         if name then
             local header = state.headers[name]
             state.headers[name] = { reason = status, flight = header and header.flight }
-            uncache(state, name)
         end
         resetArrows(state)
         state.dirty = true
@@ -969,9 +884,6 @@ local function advanceSelected(host, state, selected, allowance)
             end
             state.nav.from, state.nav.direction = nil, nil
             resetArrows(state)
-            if not selected.live then
-                remember(host, state, selected)
-            end
         end
         return
     end

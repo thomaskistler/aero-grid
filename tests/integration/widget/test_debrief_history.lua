@@ -549,9 +549,9 @@ assert(#state.names == 16 and firstFlight() == "15", "a save during an opened fl
 owner.debriefSaves = saves
 input(EVT_VIRTUAL_EXIT)
 
--- A new latest takes the bar. Stepping from a flight opened from the history
--- reuses the latest and recently decoded flights, and each step puts the
--- flight on the bar.
+-- A new latest takes the bar. Opening or stepping to a flight reads it from
+-- its file, and the saved flight leaving the bar lets go of its charts
+-- first: only the bar's flight is held. Each step puts the flight on the bar.
 local runtime = context.serviceRuntime
 local recorder = runtime.byId.debrief
 local latest = files.decode(latestBytes)
@@ -568,21 +568,14 @@ runtime.byId.debrief = stub
 pumpUntil(function()
     return pillText() ~= nil and context.debrief and context.debrief.result == latest
 end, "the new latest did not take the bar")
-local opens, sizes, predecode = {}, {}, nil
-local realOpen, realStat = io.open, fstat
+local opens, predecode = {}, nil
+local realOpen = io.open
 io.open = function(file, mode)
     opens[file] = (opens[file] or 0) + 1
     if predecode then
         predecode(file)
     end
     return realOpen(file, mode)
-end
-fstat = function(file)
-    local info = realStat(file)
-    if info and sizes[file] then
-        info.size = sizes[file]
-    end
-    return info
 end
 state = open()
 assert(pillText() == nil, "no bar over the history")
@@ -592,9 +585,16 @@ for file in pairs(opens) do
 end
 local previousPath, previousBytes = flight(14, 27)
 local flight13, flight13Bytes = flight(13, 25)
-sizes[previousPath], sizes[flight13], sizes[paths[12]] = 62 * 1024, 9 * 1024, 62 * 1024
+local freed
+predecode = function(file)
+    if file == previousPath and freed == nil then
+        freed = latest.released == true and latest.tiles == nil
+    end
+end
 choose(rows(state)[2], "Open")
 local previous = waitFlight(14)
+predecode = nil
+assert(freed, "the saved latest leaving the bar lets go before the flight loads")
 local previousReads = assert(opens[previousPath])
 input(EVT_VIRTUAL_NEXT)
 assert(context.debrief.result == previous, "the virtual next key scrolls rather than switching flights")
@@ -602,43 +602,40 @@ if context.debrief.offset > 0 then
     input(EVT_VIRTUAL_PREV)
 end
 tapArrow("newer")
-assert(waitFlight(15) == latest and not opens[latestPath], "the latest is reused without opening its file")
+assert(waitFlight(15) == latest and opens[latestPath], "stepping to the released latest reads its file")
+assert(previous.released and not previous.tiles, "the flight leaving the bar lets go of its charts")
 assert(not context.debrief.arrows.newer and context.debrief.arrows.older)
 tapArrow("older")
-assert(waitFlight(14) == previous and opens[previousPath] == previousReads, "a revisit reuses the decoded result")
+previous = waitFlight(14)
+assert(opens[previousPath] > previousReads, "a revisit reads the file again")
 assert(context.debriefBar.result == previous, "a step puts the flight on the bar")
-local previousName = string.match(previousPath, "[^/]+$")
-local function nav()
-    return context.debriefBrowse.nav
-end
-tapArrow("older")
-local nearby = waitFlight(13)
-assert(nav().cache[previousName], "two archived flights fit beside the latest by file size")
-local evictedBeforeOpen, stepFreed
+local stepFreed
 predecode = function(file)
     local browse = context.debriefBrowse
-    if file == paths[12] and browse and browse.nav.from and stepFreed == nil then
-        evictedBeforeOpen = not browse.nav.cache[previousName]
-        stepFreed = not browse.nav.from.result and not context.debrief
+    if file == flight13 and browse and browse.nav.from and stepFreed == nil then
+        stepFreed = not browse.nav.from.result and not context.debrief and previous.released == true
     end
 end
 tapArrow("older")
-waitFlight(12)
+local nearby = waitFlight(13)
 predecode = nil
-assert(evictedBeforeOpen, "reserve evicts before opening a cache miss")
 assert(stepFreed, "a step lets go of the previous flight and its view before decoding")
+-- The bar's flight isn't read again when reopened from the bar or the history.
+closeDebrief()
+local nearbyReads = opens[flight13]
+tapBar()
+assert(waitFlight(13) == nearby and opens[flight13] == nearbyReads, "reopening the bar reads nothing")
+closeDebrief()
+state = open()
+nearbyReads = opens[flight13]
+choose(rows(state)[3], "Open")
+assert(waitFlight(13) == nearby and opens[flight13] == nearbyReads, "the bar's flight is reused")
 tapArrow("newer")
-assert(waitFlight(13) == nearby, "byte-based eviction keeps the smaller recent flight")
-tapArrow("newer")
-assert(
-    waitFlight(14) ~= previous and opens[previousPath] > previousReads,
-    "revisiting an evicted flight opens its file"
-)
 previousReads = opens[previousPath]
-local shown = context.debrief.result
+local shown = waitFlight(14)
 
--- Leaving while a step loads keeps the flight last shown on the bar, and a
--- saved latest off the bar lets go of its charts.
+-- Leaving while a step loads keeps the flight last shown on the bar, read
+-- back when opened, and a saved latest off the bar lets go of its charts.
 context.debriefHistoryModule.step(context, 1)
 pumpUntil(function()
     return context.debriefBrowse.nav.from and not (context.debrief and context.debrief.shown)
@@ -648,58 +645,11 @@ callback(EVT_VIRTUAL_EXIT)
 pumpUntil(closed, "Exit did not end the step")
 assert(context.debriefBar.result == shown and pillText(), "the bar keeps the flight last shown")
 assert(latest.released and not latest.tiles, "the latest off the bar is released")
--- The flight on the bar isn't read again when opened from the history.
 state = open()
-previousReads = opens[previousPath]
 choose(rows(state)[2], "Open")
-assert(waitFlight(14) == shown and opens[previousPath] == previousReads, "the bar's flight is reused")
-tapArrow("older")
-local here = waitFlight(13)
-
--- When the heap estimate doesn't fit, cached flights go, then the saved
--- flights held for the bar; the flight loads anyway. A held flight without
--- its file stays in memory.
-local realCollect, full = collectgarbage, nil
-local function squeeze(predicate)
-    full = predicate
-    _G.collectgarbage = function(option, ...)
-        if option == "count" and full and full() then
-            return 1e6
-        end
-        return realCollect(option, ...)
-    end
-end
-local function unsqueeze()
-    _G.collectgarbage, full = realCollect, nil
-end
-local seen
-predecode = function()
-    local browse = context.debriefBrowse
-    if browse and browse.nav.from then
-        seen = { recent = #browse.nav.recent, released = here.released }
-    end
-end
-squeeze(function()
-    return true
-end)
-os.remove(flight13)
-tapArrow("older")
-local twelve = waitFlight(12)
-fixture.writeFile(flight13, flight13Bytes)
-assert(seen.recent == 0 and not seen.released and here.tiles, "a flight without its file stays in memory")
-predecode = function()
-    local browse = context.debriefBrowse
-    if browse and browse.nav.from then
-        seen = { recent = #browse.nav.recent, released = twelve.released }
-    end
-end
-tapArrow("older")
-waitFlight(10)
-unsqueeze()
-predecode = nil
-assert(seen.recent == 0 and seen.released and twelve.tiles == nil, "with nothing left to free the flight still opens")
+assert(waitFlight(14) == shown and shown.tiles and opens[previousPath] > previousReads, "a released bar reloads")
 closeDebrief()
-assert(barFlight() == 10)
+assert(barFlight() == 14)
 -- The released latest is read back from its file when opened.
 state = open()
 choose(rows(state)[1], "Open")
@@ -710,7 +660,7 @@ assert(context.debriefSelected.reload == latest, "the released latest loads from
 assert(waitFlight(15) == latest and latest.tiles and not latest.released, "the latest is back in memory")
 closeDebrief()
 assert(context.debriefBar.result == latest and context.debrief.result == latest, "the reloaded latest stays built")
-io.open, fstat = realOpen, realStat
+io.open = realOpen
 
 -- Deleting a flight that isn't on the bar leaves the bar; deleting the
 -- flight on the bar removes it.
@@ -792,12 +742,8 @@ local function failOlder(onOpen)
             return stat(file)
         end
     end
-    squeeze(function()
-        return true
-    end)
     tapArrow("older")
     return function()
-        unsqueeze()
         ops.open, ops.stat = open, stat
     end
 end
@@ -887,9 +833,6 @@ browse.ops.stat = function(file)
         return browseStat(file)
     end
 end
-squeeze(function()
-    return #browse.nav.recent > 0
-end)
 tapArrow("older")
 pumpUntil(function()
     local sheet = context.debrief
@@ -899,16 +842,12 @@ pumpUntil(function()
         and not browse.nav.from
         and not context.debriefHistoryModule.busy(context)
 end, "the failed step did not return to the previous flight")
-unsqueeze()
 browse.ops.stat, browse.ops.open = browseStat, browseOpen
 assert(context.debrief.result == here and here.tiles, "the previous flight on the bar is read back from its file")
 os.remove(previousPath)
 tapArrow("newer")
 waitFlight(13)
-assert(
-    not context.debrief.arrows.newer and not context.debriefBrowse.nav.cache[previousName],
-    "a cached flight removed by hand cannot be reopened"
-)
+assert(not context.debrief.arrows.newer, "a flight removed by hand cannot be reopened")
 closeDebrief()
 assert(barFlight() == 13 and pillText(), "closing leaves the last flight on the bar")
 fixture.writeFile(previousPath, previousBytes)
@@ -937,7 +876,6 @@ browse.ops.stat = function(file)
         return liveStat(file)
     end
 end
-browse.nav.cache, browse.nav.recent, browse.nav.bytes = {}, {}, 0
 tapArrow("older")
 pumpUntil(function()
     local sheet = context.debrief
@@ -949,6 +887,7 @@ pumpUntil(function()
 end, "the failed step did not return to the live latest")
 browse.ops.open, browse.ops.stat = liveOpen, liveStat
 assert(stubbed and next(liveGone), "a step from the live latest keeps no result")
+assert(unsaved.tiles and not unsaved.released, "an unsaved latest is never released")
 local point = { x = context.zone.w // 2, y = 4 - context.debrief.offset }
 fixture.tick(5)
 callback(EVT_TOUCH_FIRST, point)
