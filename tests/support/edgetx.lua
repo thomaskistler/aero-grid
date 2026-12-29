@@ -121,6 +121,7 @@ claim("DBLSIZE", LUA_CONSTANTS, "LROT_NUMENTRY(DBLSIZE, FONT(XL))", 5 * 256)
 claim("XXLSIZE", LUA_CONSTANTS, "LROT_NUMENTRY(XXLSIZE, FONT(XXL))", 6 * 256)
 claim("BOLD", LUA_CONSTANTS, "LROT_NUMENTRY(BOLD, FONT(BOLD))", 1 * 256)
 claim("FONT_MASK", FONTS_H, "FONT_MASK", 0x0F00)
+claim("RIGHT", "radio/src/gui/colorlcd/libui/libopenui_defines.h", "RIGHT", 0x08)
 
 -- A widget option type, sharing no numbering with the fonts above.
 claim("STRING", LUA_CONSTANTS, "LROT_NUMENTRY(STRING, WidgetOption::String)", 3)
@@ -598,6 +599,7 @@ function support.constants()
     DBLSIZE = firmware.DBLSIZE
     XXLSIZE = firmware.XXLSIZE
     BOLD = firmware.BOLD
+    RIGHT = firmware.RIGHT
     STRING = firmware.STRING
     CHOICE = firmware.CHOICE
     SWITCH = firmware.SWITCH

@@ -15,7 +15,7 @@ local POLL = 50
 -- Rough Lua instructions of one header read, so a step stays near its allowance.
 local HEADER_COST = 900
 -- Rough Lua instructions to build or repaint one row.
-local ROW_COST = 1500
+local ROW_COST = 1200
 -- Rows added at a time: on opening, then whenever scrolling nears the last one.
 local BATCH = 20
 local CACHE_BYTES = 160 * 1024
@@ -209,6 +209,13 @@ function history.open(host)
     -- below, edge to edge.
     state.rowHeight = host.themeBuilder.fontHeight(0) + 14
     state.rowWidth = width + 16
+    -- One font for every flight row, from the widest likely texts: the
+    -- standard font, or the small one when that doesn't fit. The clock is
+    -- right-aligned in a column wide enough for any duration.
+    local measure = host.themeBuilder.measureText
+    local clock = "99:59:59"
+    state.rowFont = measure(0, "Flight 9999  WWW 30, 23:59") + measure(0, clock) + 40 > state.rowWidth and SMLSIZE or 0
+    state.clockWidth = measure(state.rowFont, clock)
     state.boxHeight = body - top
     state.box = lvgl.box(dialog, {
         x = 0,
@@ -352,11 +359,14 @@ local function paintRow(host, state, index, barName)
         accent = color[LEVEL_COLORS[header.level]] or color.green
         available = true
     end
-    -- The standard font, or the small one when the row's texts don't fit.
-    local measure, h = host.themeBuilder.measureText, state.rowHeight
-    local font, rightWidth = 0, measure(0, right)
-    if measure(0, left) + rightWidth + 40 > state.rowWidth then
-        font, rightWidth = SMLSIZE, measure(SMLSIZE, right)
+    -- A reason is measured; it takes the small font when it doesn't fit.
+    local h, font, rightWidth = state.rowHeight, state.rowFont, state.clockWidth
+    if header and header.reason then
+        local measure = host.themeBuilder.measureText
+        font, rightWidth = 0, measure(0, right)
+        if measure(0, left) + rightWidth + 40 > state.rowWidth then
+            font, rightWidth = SMLSIZE, measure(SMLSIZE, right)
+        end
     end
     local fontHeight = host.themeBuilder.fontHeight(font)
     local textY, rightX = (h - fontHeight) // 2 - 4, state.rowWidth - 16 - rightWidth
@@ -367,7 +377,7 @@ local function paintRow(host, state, index, barName)
     local stripe = { x = 2, y = textY + 2, w = 4, h = math.max(1, fontHeight - 4), filled = true, color = accent }
     local leftText = { x = 12, y = textY, w = math.max(1, rightX - 16), text = left, font = font }
     leftText.color = available and plain or disabled
-    local rightText = { x = rightX, y = textY, w = rightWidth + 2, text = right, font = font }
+    local rightText = { x = rightX, y = textY, w = rightWidth + 2, text = right, font = font, align = RIGHT }
     rightText.color = (available or header == nil) and plain or lcd.getColor(COLOR_THEME_WARNING)
     if not row then
         row = {}

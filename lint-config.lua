@@ -12,6 +12,7 @@ return {
             "CHAR_DELTA",
             "CHOICE",
             "CENTERED",
+            "RIGHT",
             "dir",
             "mkdir",
             "getSourceIndex",

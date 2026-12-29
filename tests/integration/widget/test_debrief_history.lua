@@ -1250,4 +1250,4 @@ assert(#rows(state) == 44, "every flight is reachable")
 input(EVT_VIRTUAL_EXIT)
 
 print("  debrief history worst callback " .. worst)
-assert(worst < 17500, "history callback exceeded budget: " .. worst)
+assert(worst <= 17100, "history callback exceeded budget: " .. worst)
