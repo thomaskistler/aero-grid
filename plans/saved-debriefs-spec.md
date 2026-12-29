@@ -135,8 +135,9 @@ until it's dismissed, and its arrows step to the previous or next flight. Debrie
 32. Stepping to another flight shows the progress bar from requirement 17
     while it opens.
 33. Only the flight on the debrief bar is kept in memory. Opening or
-    stepping to a flight reads it from the SD card, and the saved flight it
-    replaces on the bar is freed. A latest flight that couldn't be saved
+    stepping to another flight reads it from the SD card, and the saved
+    flight it replaces on the bar is freed. Opening the bar's own flight
+    from the Debrief history uses the copy in memory. A latest flight that couldn't be saved
     (requirement 7) stays in memory until it's dismissed or replaced by a
     new flight, so the arrows can still reach it.
 

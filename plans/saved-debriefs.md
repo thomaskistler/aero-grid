@@ -88,7 +88,8 @@ progress, resetting the session, or changing models clears the latest result
 and the bar. After a reboot, saved flights open from Debrief history.
 
 There is no browsing cache. Opening a flight from Debrief history or
-stepping to one reads and builds it from its file. Before loading, release
+stepping to one reads and builds it from its file, except the bar's own
+flight, which reuses the result in memory. Before loading, release
 the saved flight leaving the bar, so at most one saved flight is held. An
 unsaved latest is never released.
 
