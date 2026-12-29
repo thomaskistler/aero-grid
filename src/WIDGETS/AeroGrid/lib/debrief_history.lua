@@ -195,8 +195,10 @@ function history.open(host)
     local body = math.floor(zone.h * 0.8) - (lvgl.UI_ELEMENT_HEIGHT or 32)
     local top = 4 + line
     state.textWidth, state.lineHeight = width, line
-    lvgl.label(dialog, { x = 8, y = 4, w = width, h = line, text = modelName(), font = SMLSIZE })
-    state.status = lvgl.label(dialog, { x = 8, y = 4, w = 1, h = line, text = "", font = SMLSIZE })
+    -- The rows' text color, so the lines above them read as well.
+    local text = lcd.getColor(COLOR_THEME_PRIMARY1)
+    lvgl.label(dialog, { x = 8, y = 4, w = width, h = line, text = modelName(), font = SMLSIZE, color = text })
+    state.status = lvgl.label(dialog, { x = 8, y = 4, w = 1, h = line, text = "", font = SMLSIZE, color = text })
     state.messageLabel = lvgl.label(dialog, {
         x = 8,
         y = top,
@@ -204,6 +206,7 @@ function history.open(host)
         h = body - top - 4,
         text = "",
         font = SMLSIZE,
+        color = text,
     })
     -- Rows match EdgeTX's own lists: the standard font with 7 px above and
     -- below, edge to edge.
