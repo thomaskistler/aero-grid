@@ -42,11 +42,6 @@ local function damagedSet(host)
     return factory.debriefDamaged
 end
 
-local function modelName()
-    local info = model and model.getInfo and model.getInfo()
-    return type(info) == "table" and info.name or ""
-end
-
 local function savePending(host)
     local owner = host.flightFactory and host.flightFactory.broker
     local saves = owner and owner.debriefSaves
@@ -193,17 +188,15 @@ function history.open(host)
     local line = host.themeBuilder.fontHeight(SMLSIZE) + 4
     -- EdgeTX dialogs default to 80% of the screen; the title takes a row.
     local body = math.floor(zone.h * 0.8) - (lvgl.UI_ELEMENT_HEIGHT or 32)
-    local top = 4 + line
-    state.textWidth, state.lineHeight = width, line
-    -- The rows' text color, so the lines above them read as well.
+    state.textWidth, state.lineHeight, state.body = width, line, body
+    -- The rows' text color, so the status and messages read as well.
     local text = lcd.getColor(COLOR_THEME_PRIMARY1)
-    lvgl.label(dialog, { x = 8, y = 4, w = width, h = line, text = modelName(), font = SMLSIZE, color = text })
-    state.status = lvgl.label(dialog, { x = 8, y = 4, w = 1, h = line, text = "", font = SMLSIZE, color = text })
+    state.status = lvgl.label(dialog, { x = 8, y = 4, w = width, h = line, text = "", font = SMLSIZE, color = text })
     state.messageLabel = lvgl.label(dialog, {
         x = 8,
-        y = top,
+        y = 4,
         w = width,
-        h = body - top - 4,
+        h = body - 8,
         text = "",
         font = SMLSIZE,
         color = text,
@@ -219,10 +212,10 @@ function history.open(host)
     local clock = "99:59:59"
     state.rowFont = measure(0, "Flight 9999  WWW 30, 23:59") + measure(0, clock) + 40 > state.rowWidth and SMLSIZE or 0
     state.clockWidth = measure(state.rowFont, clock)
-    state.boxHeight = body - top
+    state.boxHeight = body
     state.box = lvgl.box(dialog, {
         x = 0,
-        y = top,
+        y = 0,
         w = state.rowWidth,
         h = state.boxHeight,
         scrollDir = lvgl.SCROLL_VER or 12,
@@ -446,10 +439,14 @@ local function render(host, state)
             lvgl.show(state.box)
         end
     end
+    -- The list starts under the title; a status line pushes it down.
     local status = state.saving and "Saving a flight..." or ""
     if state.shownStatus ~= status then
-        local width = host.themeBuilder.measureText(SMLSIZE, status)
-        state.status:set({ x = 8 + state.textWidth - width, w = width + 2, text = status })
+        local top = status ~= "" and state.lineHeight or 0
+        state.status:set({ text = status })
+        state.boxHeight = state.body - top
+        state.box:set({ y = top, h = state.boxHeight })
+        state.messageLabel:set({ y = 4 + top, h = state.body - 8 - top })
         state.shownStatus = status
     end
     state.dirty = nil

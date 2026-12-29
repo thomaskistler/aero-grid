@@ -468,6 +468,7 @@ pumpUntil(settled)
 state = context.debriefHistory
 assert(fstat(unfinished), "a running save keeps its file")
 assert(state.status.properties.text == "Saving a flight...")
+assert(state.box.properties.y == state.lineHeight, "the status line pushes the list down")
 for _, row in ipairs(rows(state)) do
     assert(not row.enabled, "rows wait for the save")
 end
@@ -477,6 +478,7 @@ pending = false
 fixture.tick(60)
 pumpUntil(settled)
 assert(#state.names == 14 and firstFlight() == "13" and rows(state)[1].enabled)
+assert(state.box.properties.y == 0 and state.status.properties.text == "", "the list starts under the title")
 -- The listing after a save completes and stays complete over the next poll.
 assert(state.names and not state.lister, "the listing after a save completes")
 fixture.tick(60)
