@@ -97,6 +97,18 @@ local function rows(state)
     end
     return shown
 end
+-- The number of the highlighted flight: the one on the bar.
+local function highlighted(state)
+    local found
+    for _, row in ipairs(rows(state)) do
+        if row.fill.properties.color == lcd.getColor(COLOR_THEME_FOCUS) then
+            assert(not found, "one row is highlighted")
+            found = string.match(row.left.properties.text, "^Flight (%d+)")
+            assert(row.left.properties.color == lcd.getColor(COLOR_THEME_PRIMARY2))
+        end
+    end
+    return found
+end
 local function pressRow(row)
     fixture.tick(5)
     row.button.properties.press()
@@ -259,9 +271,10 @@ state = open()
 local page = rows(state)
 assert(#state.names == 15 and #page == 15, "every flight has a row: " .. #page)
 assert(not fstat(folder .. "/2026-12-21-100000.bin.tmp"), "an unfinished save is removed when listing")
+-- Rows are edge to edge, one list row apart, like an EdgeTX list.
 for index = 2, #page do
     local above, row = page[index - 1].button.properties, page[index].button.properties
-    assert(row.y >= above.y + above.h and row.x + row.w <= state.box.properties.w, "rows stack inside the dialog")
+    assert(row.y == above.y + state.rowHeight and row.w == state.box.properties.w + 4, "rows form a list")
 end
 assert(page[1].right.properties.text == "Saved by a newer AeroGrid" and page[1].enabled)
 assert(page[2].right.properties.text == "Damaged" and page[2].enabled)
@@ -289,6 +302,7 @@ assert(not context.debrief.arrows.newer, "no usable newer flight remains")
 closeDebrief()
 assert(barFlight() == 12 and pillText() == "DEBRIEF READY (TAP TO OPEN)", "the flight stays on the bar")
 state = open()
+assert(highlighted(state) == "12", "the bar's flight is highlighted")
 assert(rows(state)[3].right.properties.text == "Damaged")
 assert(rows(state)[3].enabled and fstat(damagedPath), "a damaged file is kept and still has actions")
 input(EVT_VIRTUAL_EXIT)
@@ -704,6 +718,7 @@ pumpUntil(function()
 end, "deleting another flight leaves the bar")
 assert(barFlight() == 14, "deleting another flight leaves the bar")
 state = open()
+assert(highlighted(state) == "14", "the highlight follows the bar")
 prompt = askDelete(rows(state)[1])
 prompt.confirm()
 pumpUntil(settled)
@@ -933,6 +948,9 @@ pumpUntil(function()
 end, "a long press did not dismiss the unsaved flight")
 input(EVT_TOUCH_BREAK, point)
 assert(not context.debriefHistoryModule.state(context) and not pillText(), "the unsaved flight is gone")
+state = open()
+assert(not highlighted(state), "no row is highlighted without a bar")
+input(EVT_VIRTUAL_EXIT)
 runtime.byId.debrief = recorder
 -- Prime the recording session with a bench arm/disarm before publishing the fixture result.
 fixture.radio.rssi = 0
@@ -1192,10 +1210,15 @@ end, "model settings did not link after reboot")
 assert(not pillText() and not context.debriefBar, "no debrief bar after a restart")
 state = open()
 assert(#state.names == 15 and rows(state)[1].left.properties.text == "Flight 14  Dec 27, 10:00")
+-- Texts too wide for the standard font use the small one and still fit.
+local small
 for _, row in ipairs(rows(state)) do
-    local button = row.button.properties
-    assert(button.x + button.w <= state.box.properties.w, "rows fit the dialog")
+    local left, right = row.left.properties, row.right.properties
+    assert(right.x + right.w <= state.box.properties.w - 12 and left.x + left.w <= right.x, "row texts fit")
+    small = small or right.font == SMLSIZE and right.text
 end
+assert(rows(state)[1].left.properties.font == 0, "rows use the standard font")
+assert(small == "Saved by a newer AeroGrid", "a row too wide for the standard font uses the small one")
 local menu
 prompt, menu = askDelete(rows(state)[3])
 assert(#menu.values == 1 and menu.values[1] == "Delete", "a newer-format flight can be deleted but not opened")
@@ -1217,7 +1240,7 @@ assert(#state.names == 44 and #rows(state) == 20, "the first rows show straight 
 state.box.properties.scrolled(0, 40)
 pumpUntil(settled)
 assert(#rows(state) == 20, "a short scroll adds no rows")
-local spacing = state.rowHeight + 4
+local spacing = state.rowHeight
 state.box.properties.scrolled(0, 20 * spacing - 2 * state.boxHeight)
 pumpUntil(settled)
 assert(#rows(state) == 40, "scrolling near the last row adds more: " .. #rows(state))

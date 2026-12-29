@@ -15,10 +15,9 @@ local POLL = 50
 -- Rough Lua instructions of one header read, so a step stays near its allowance.
 local HEADER_COST = 900
 -- Rough Lua instructions to build or repaint one row.
-local ROW_COST = 1200
+local ROW_COST = 1500
 -- Rows added at a time: on opening, then whenever scrolling nears the last one.
 local BATCH = 20
-local ROW_GAP = 4
 local CACHE_BYTES = 160 * 1024
 local UNSAVED_BYTES = 96 * 1024
 -- TX16S measurements: reserve room below the combined firmware limit for
@@ -206,13 +205,15 @@ function history.open(host)
         text = "",
         font = SMLSIZE,
     })
-    state.rowHeight = lvgl.UI_ELEMENT_HEIGHT or 32
-    state.rowWidth = width - 12
-    state.boxHeight = body - top - 4
+    -- Rows match EdgeTX's own lists: the standard font with 7 px above and
+    -- below, edge to edge.
+    state.rowHeight = host.themeBuilder.fontHeight(0) + 14
+    state.rowWidth = width + 16
+    state.boxHeight = body - top
     state.box = lvgl.box(dialog, {
-        x = 8,
+        x = 0,
         y = top,
-        w = width,
+        w = state.rowWidth,
         h = state.boxHeight,
         scrollDir = lvgl.SCROLL_VER or 12,
         scrollBar = true,
@@ -317,43 +318,26 @@ local function wantsMore(state)
     if not (names and state.box) or state.message or state.wanted >= #names or state.scan <= rowTarget(state) then
         return false
     end
-    local bottom = state.wanted * (state.rowHeight + ROW_GAP)
+    local bottom = state.wanted * state.rowHeight
     return (state.scrollY or 0) + 2 * state.boxHeight >= bottom
 end
 
-local function paintRow(host, state, index)
+local function paintRow(host, state, index, barName)
     local color = host.theme.color
     local name = state.names[index]
     local header = state.headers[name]
     local enabled = header ~= nil and not state.saving
+    local current = name == barName
     local row = state.rows[index]
-    if row and row.name == name and row.header == header and row.enabled == enabled and not row.hidden then
+    if
+        row
+        and row.name == name
+        and row.header == header
+        and row.enabled == enabled
+        and row.current == current
+        and not row.hidden
+    then
         return
-    end
-    if not row then
-        row = {}
-        local h = state.rowHeight
-        local textY = (h - 8 - host.themeBuilder.fontHeight(SMLSIZE)) // 2
-        row.button = lvgl.button(state.box, {
-            x = 0,
-            y = (index - 1) * (h + ROW_GAP),
-            w = state.rowWidth,
-            h = h,
-            text = "",
-            press = function()
-                if host.debriefHistory == state and row.enabled and not state.action and not state.closing then
-                    state.action = { kind = "menu", name = row.name, header = row.header }
-                end
-                return 0
-            end,
-        })
-        row.accent = lvgl.rectangle(row.button, { x = 0, y = textY, w = 4, h = h - 2 * textY - 8, filled = true })
-        row.left = lvgl.label(row.button, { x = 10, y = textY, w = 1, text = "", font = SMLSIZE })
-        row.right = lvgl.label(row.button, { x = 10, y = textY, w = 1, text = "", font = SMLSIZE })
-        state.rows[index] = row
-    elseif row.hidden then
-        lvgl.show(row.button)
-        row.hidden = nil
     end
     local left, right, accent, available = "", "", color.textFaint, false
     if header == nil then
@@ -368,25 +352,68 @@ local function paintRow(host, state, index)
         accent = color[LEVEL_COLORS[header.level]] or color.green
         available = true
     end
-    local measure = host.themeBuilder.measureText
-    local rightWidth = measure(SMLSIZE, right)
-    local rightX = state.rowWidth - 20 - rightWidth
-    -- Row text follows the radio's theme, like the rest of the dialog.
+    -- The standard font, or the small one when the row's texts don't fit.
+    local measure, h = host.themeBuilder.measureText, state.rowHeight
+    local font, rightWidth = 0, measure(0, right)
+    if measure(0, left) + rightWidth + 40 > state.rowWidth then
+        font, rightWidth = SMLSIZE, measure(SMLSIZE, right)
+    end
+    local fontHeight = host.themeBuilder.fontHeight(font)
+    local textY, rightX = (h - fontHeight) // 2 - 4, state.rowWidth - 16 - rightWidth
+    -- Colors follow the radio's theme, like EdgeTX's lists.
     local disabled = lcd.getColor(COLOR_THEME_DISABLED)
-    local plain = enabled and lcd.getColor(COLOR_THEME_SECONDARY1) or disabled
-    row.right:set({
-        x = rightX,
-        w = rightWidth + 2,
-        text = right,
-        color = (available or header == nil) and plain or lcd.getColor(COLOR_THEME_WARNING),
-    })
-    row.left:set({
-        w = math.max(1, rightX - 14),
-        text = left,
-        color = available and plain or disabled,
-    })
-    row.accent:set({ color = accent })
-    row.name, row.header, row.enabled = name, header, enabled
+    local plain = enabled and lcd.getColor(current and COLOR_THEME_PRIMARY2 or COLOR_THEME_PRIMARY1) or disabled
+    local fill = lcd.getColor(current and COLOR_THEME_FOCUS or COLOR_THEME_PRIMARY2)
+    local stripe = { x = 2, y = textY + 2, w = 4, h = math.max(1, fontHeight - 4), filled = true, color = accent }
+    local leftText = { x = 12, y = textY, w = math.max(1, rightX - 16), text = left, font = font }
+    leftText.color = available and plain or disabled
+    local rightText = { x = rightX, y = textY, w = rightWidth + 2, text = right, font = font }
+    rightText.color = (available or header == nil) and plain or lcd.getColor(COLOR_THEME_WARNING)
+    if not row then
+        row = {}
+        -- A borderless-looking button: the box clips its sides, the next row
+        -- covers its bottom, and the fill leaves 1 px of its top border as the
+        -- separator, the way an EdgeTX list draws it.
+        row.button = lvgl.button(state.box, {
+            x = -2,
+            y = (index - 1) * h - 1,
+            w = state.rowWidth + 4,
+            h = h + 2,
+            text = "",
+            cornerRadius = 0,
+            press = function()
+                if host.debriefHistory == state and row.enabled and not state.action and not state.closing then
+                    state.action = { kind = "menu", name = row.name, header = row.header }
+                end
+                return 0
+            end,
+        })
+        -- Children sit in the button's content area, 4 px below its top.
+        row.fill = lvgl.rectangle(row.button, {
+            x = -16,
+            y = -3,
+            w = state.rowWidth + 32,
+            h = h + 4,
+            filled = true,
+            color = fill,
+        })
+        row.accent = lvgl.rectangle(row.button, stripe)
+        row.left = lvgl.label(row.button, leftText)
+        row.right = lvgl.label(row.button, rightText)
+        state.rows[index] = row
+    else
+        if row.hidden then
+            lvgl.show(row.button)
+            row.hidden = nil
+        end
+        if row.current ~= current then
+            row.fill:set({ color = fill })
+        end
+        row.accent:set(stripe)
+        row.left:set(leftText)
+        row.right:set(rightText)
+    end
+    row.name, row.header, row.enabled, row.current = name, header, enabled, current
 end
 
 --- Show the message, or the rows, and the saving status above them.
@@ -559,6 +586,12 @@ end
 --- Read headers and add or repaint rows, newest first, within `allowance`.
 local function advanceRows(host, state, allowance)
     local spent, target = 0, rowTarget(state)
+    -- The bar's flight is highlighted, like a list's current entry.
+    local bar = deps.bar(host)
+    local path = bar and bar.savedPath
+    local barName = path
+        and string.sub(path, 1, #state.folder + 1) == state.folder .. "/"
+        and string.sub(path, #state.folder + 2)
     while state.scan <= target do
         local index = state.scan
         local name = state.names[index]
@@ -578,7 +611,7 @@ local function advanceRows(host, state, allowance)
             end
         end
         if header then
-            paintRow(host, state, index)
+            paintRow(host, state, index, barName)
             state.scan = index + 1
         end
     end
