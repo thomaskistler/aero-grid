@@ -165,8 +165,9 @@ next navigation skips unavailable flights.
   and **Debrief history**. Generate the Debrief history icon from EdgeTX's
   `mask_menu_notes` for both themes and all three menu sizes. Fit the popup
   by reducing the gap and tile width as needed on 320 px displays.
-- **Debrief history** (`lib/debrief_history.lua`): an EdgeTX dialog showing
-  the model name and the dashboard's saved flights, newest first. Rows are
+- **Debrief history** (`lib/debrief_history.lua`): an EdgeTX dialog listing
+  the dashboard's saved flights, newest first, styled like EdgeTX's own
+  lists. Rows are
   added as their headers are read, 20 at a time, and 20 more when scrolling
   nears the last one; scrolling reaches every flight. Each row shows the
   flight number when available, start date and time, duration, and a
