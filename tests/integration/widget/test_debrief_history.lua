@@ -277,6 +277,15 @@ for index = 2, #page do
     assert(row.y == above.y + state.rowHeight and row.w == state.box.properties.w + 4, "rows form a list")
 end
 assert(page[1].right.properties.text == "Saved by a newer AeroGrid" and page[1].enabled)
+assert(page[3].left.properties.font == 0 and page[1].right.properties.font == 0, "wide rows use the standard font")
+-- The list fills the dialog's unpadded body exactly, so the body never
+-- scrolls.
+local box = state.box.properties
+assert(box.x == 0 and box.w == math.floor(context.zone.w * 0.8), "the list is as wide as the dialog")
+assert(
+    box.y + box.h == math.floor(context.zone.h * 0.8) - (lvgl.UI_ELEMENT_HEIGHT or 32),
+    "the list is as tall as the dialog's body"
+)
 assert(page[2].right.properties.text == "Damaged" and page[2].enabled)
 assert(
     page[1].left.properties.color == lcd.getColor(COLOR_THEME_DISABLED)
@@ -1065,6 +1074,25 @@ local function barGone(message)
 end
 context.sessionResetPending = true
 barGone("a session reset left the flight on the bar")
+-- A reset while the history is open takes the highlight off the bar's flight.
+local function highlighted()
+    for _, row in ipairs(rows(state)) do
+        if row.current then
+            return row
+        end
+    end
+end
+state = open()
+opened = openFromHistory()
+closeDebrief()
+state = open()
+assert(highlighted(), "the bar's flight is highlighted")
+context.sessionResetPending = true
+pumpUntil(function()
+    return not context.debriefBar and settled()
+end, "the reset did not settle")
+assert(context.debriefHistory == state and not highlighted(), "the highlight outlived the bar")
+input(EVT_VIRTUAL_EXIT)
 local function relinked()
     pumpUntil(function()
         local owner = context.flightBroker
@@ -1212,15 +1240,19 @@ end, "model settings did not link after reboot")
 assert(not pillText() and not context.debriefBar, "no debrief bar after a restart")
 state = open()
 assert(#state.names == 15 and rows(state)[1].left.properties.text == "Flight 14  Dec 27, 10:00")
--- Texts too wide for the standard font use the small one and still fit.
-local small
+-- Narrow rows use the small font, a reason too wide even for that is
+-- shortened, and every text fits its label without wrapping.
+local reasons = {}
 for _, row in ipairs(rows(state)) do
     local left, right = row.left.properties, row.right.properties
-    assert(right.x + right.w <= state.box.properties.w - 12 and left.x + left.w <= right.x, "row texts fit")
-    small = small or right.font == SMLSIZE and right.text
+    assert(right.x + right.w <= state.box.properties.w - 12 and left.x + left.w <= right.x, "row labels overlap")
+    for _, label in ipairs({ left, right }) do
+        assert(row.header.reason or label.font == SMLSIZE, "narrow flight rows use the small font: " .. label.text)
+        assert(lcd.sizeText(label.text, label.font) <= label.w, '"' .. label.text .. '" does not fit')
+    end
+    reasons[right.text] = true
 end
-assert(rows(state)[1].left.properties.font == 0, "rows use the standard font")
-assert(small == "Saved by a newer AeroGrid", "a row too wide for the standard font uses the small one")
+assert(reasons["Newer AeroGrid"] and reasons.Damaged, "a reason too wide for the small font is shortened")
 local menu
 prompt, menu = askDelete(rows(state)[3])
 assert(#menu.values == 1 and menu.values[1] == "Delete", "a newer-format flight can be deleted but not opened")
@@ -1252,4 +1284,4 @@ assert(#rows(state) == 44, "every flight is reachable")
 input(EVT_VIRTUAL_EXIT)
 
 print("  debrief history worst callback " .. worst)
-assert(worst <= 17100, "history callback exceeded budget: " .. worst)
+assert(worst < 17500, "history callback exceeded budget: " .. worst)

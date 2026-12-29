@@ -135,13 +135,20 @@ claim("SWITCH", LUA_CONSTANTS, "LROT_NUMENTRY(SWITCH, WidgetOption::Switch)", 6)
 --- Reading these out of the wrong set is an easy and expensive mistake: the
 --- `sml` figures are 54, 33, 23, 14 and 10, and adopting them would rescale
 --- every text fitting decision the dashboard makes.
-claim("FONT_HEIGHT", "radio/src/fonts/lvgl/std/", "lv_font_en_{bold_XXL,bold_XL,L,XS,XXS}.c lv_font_t.line_height", {
-    [firmware.XXLSIZE] = 69,
-    [firmware.DBLSIZE] = 40,
-    [firmware.MIDSIZE] = 29,
-    [firmware.SMLSIZE] = 17,
-    [firmware.TINSIZE] = 12,
-})
+claim(
+    "FONT_HEIGHT",
+    "radio/src/fonts/lvgl/std/",
+    "lv_font_en_{bold_XXL,bold_XL,L,STD,XS,XXS}.c lv_font_t.line_height",
+    {
+        [firmware.XXLSIZE] = 69,
+        [firmware.DBLSIZE] = 40,
+        [firmware.MIDSIZE] = 29,
+        [firmware.SMLSIZE] = 17,
+        [firmware.TINSIZE] = 12,
+        -- The standard font, flags 0.
+        [0] = 21,
+    }
+)
 
 --- Baseline offsets of the same font set: pixels from the bottom of a
 --- font's line box up to the baseline its glyphs sit on.
@@ -162,15 +169,22 @@ claim("FONT_HEIGHT", "radio/src/fonts/lvgl/std/", "lv_font_en_{bold_XXL,bold_XL,
 --- Without them, two labels of different sizes can only be aligned by their
 --- tops or their bottoms, and both are wrong: see the test that measures how
 --- wrong.
-claim("FONT_BASE_LINE", "radio/src/fonts/lvgl/std/", "lv_font_en_{bold_XXL,bold_XL,L,XS,XXS}.c lv_font_t.base_line", {
-    [firmware.XXLSIZE] = 15,
-    [firmware.DBLSIZE] = 9,
-    [firmware.MIDSIZE] = 6,
-    [firmware.SMLSIZE] = 4,
-    [firmware.TINSIZE] = 3,
-})
+claim(
+    "FONT_BASE_LINE",
+    "radio/src/fonts/lvgl/std/",
+    "lv_font_en_{bold_XXL,bold_XL,L,STD,XS,XXS}.c lv_font_t.base_line",
+    {
+        [firmware.XXLSIZE] = 15,
+        [firmware.DBLSIZE] = 9,
+        [firmware.MIDSIZE] = 6,
+        [firmware.SMLSIZE] = 4,
+        [firmware.TINSIZE] = 3,
+        [0] = 5,
+    }
+)
 
 local FONT_NAMES = {
+    [0] = "STDSIZE",
     [firmware.TINSIZE] = "TINSIZE",
     [firmware.SMLSIZE] = "SMLSIZE",
     [firmware.MIDSIZE] = "MIDSIZE",

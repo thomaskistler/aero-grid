@@ -30,6 +30,8 @@ local MESSAGES = {
     empty = "No saved flights for this model yet.",
     unreadable = "Cannot read saved flights from the SD card.",
 }
+-- Shorter reasons for rows too narrow for the full one.
+local SHORT_REASONS = { ["Saved by a newer AeroGrid"] = "Newer AeroGrid" }
 local LEVEL_COLORS = { normal = "green", warning = "amber", critical = "critical" }
 
 local function matches(event, name)
@@ -186,7 +188,9 @@ function history.open(host)
     state.dialog = dialog
     local width = state.view.width
     local line = host.themeBuilder.fontHeight(SMLSIZE) + 4
-    -- EdgeTX dialogs default to 80% of the screen; the title takes a row.
+    -- EdgeTX dialogs default to 80% of the screen and the title takes a row.
+    -- The body has no padding (setFlex pads it to zero), so the list fills
+    -- it exactly and the body never scrolls.
     local body = math.floor(zone.h * 0.8) - (lvgl.UI_ELEMENT_HEIGHT or 32)
     state.textWidth, state.lineHeight, state.body = width, line, body
     -- The rows' text color, so the status and messages read as well.
@@ -359,9 +363,15 @@ local function paintRow(host, state, index, barName)
     local h, font, rightWidth = state.rowHeight, state.rowFont, state.clockWidth
     if header and header.reason then
         local measure = host.themeBuilder.measureText
+        local room = state.rowWidth - 40 - measure(0, left)
         font, rightWidth = 0, measure(0, right)
-        if measure(0, left) + rightWidth + 40 > state.rowWidth then
+        if rightWidth > room then
+            room = state.rowWidth - 40 - measure(SMLSIZE, left)
             font, rightWidth = SMLSIZE, measure(SMLSIZE, right)
+            if rightWidth > room and SHORT_REASONS[right] then
+                right = SHORT_REASONS[right]
+                rightWidth = measure(SMLSIZE, right)
+            end
         end
     end
     local fontHeight = host.themeBuilder.fontHeight(font)
@@ -595,9 +605,13 @@ end
 
 --- Read headers and add or repaint rows, newest first, within `allowance`.
 local function advanceRows(host, state, allowance)
-    local spent, target = 0, rowTarget(state)
-    -- The bar's flight is highlighted, like a list's current entry.
+    -- The bar's flight is highlighted, like a list's current entry; when it
+    -- changes, the rows are painted again.
     local bar = deps.bar(host)
+    if bar ~= state.barResult then
+        state.barResult, state.scan = bar, 1
+    end
+    local spent, target = 0, rowTarget(state)
     local path = bar and bar.savedPath
     local barName = path
         and string.sub(path, 1, #state.folder + 1) == state.folder .. "/"
@@ -1029,7 +1043,12 @@ function history.busy(host, now)
     if state.pollAt and (now or getTime()) >= state.pollAt then
         return true
     end
-    return state.rows ~= nil and (state.scan <= rowTarget(state) or wantsMore(state))
+    return state.rows ~= nil
+        and (
+            state.scan <= rowTarget(state)
+            or wantsMore(state)
+            or state.names ~= nil and not state.message and deps.bar(host) ~= state.barResult
+        )
 end
 
 function history.advance(host, allowance)

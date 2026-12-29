@@ -5,6 +5,7 @@
 local root = assert(...)
 local fixture = assert(loadfile(root .. "/tests/support/widget_fixture.lua"))(root).new()
 local chart = fixture.module("panels/chart.lua")
+local Columns = fixture.module("lib/chart_columns.lua")
 assert(loadfile(root .. "/tests/support/chart_turns.lua"))().install(chart)
 local recorder = assert(loadfile(root .. "/tests/support/chart_recorder.lua"))(root)
 local view = assert(loadfile(root .. "/tests/support/chart_assertions.lua"))()
@@ -117,9 +118,15 @@ local function run(duration, editingKey)
     end
     assert(#view.rectangles(panel, 1) > 0, "the chart must keep drawing after editing")
     if duration then
-        -- 150 recorded seconds: a two-minute window has slid by one minute.
+        -- 150 recorded seconds: a two-minute window has slid by one minute,
+        -- in whole pixels.
+        local map = panel.columnConsumers[1].map
         equal(panel.window, duration * 6000)
-        equal(panel.start, 6000, "a fixed window keeps sliding by recorded time")
+        equal(
+            panel.start,
+            Columns.slideShift(map) * map.window // map.pixels,
+            "a fixed window keeps sliding by recorded time"
+        )
     else
         equal(panel.window, 18000, "an Auto window keeps growing by recorded time")
     end
