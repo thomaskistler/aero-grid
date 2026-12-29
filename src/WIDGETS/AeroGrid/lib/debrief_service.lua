@@ -609,7 +609,6 @@ function debrief:update(now, slots)
         if saving.result and not saving.job.cancelled then
             saving.result.saveAttempted, saving.result.saveError = true, saving.job.error
             saving.result.savedPath = not saving.job.error and saving.job.filename or nil
-            saving.result.savedSize = saving.result.savedPath and saving.job.size or nil
             self.latest, self.generation = saving.result, self.generation + 1
         end
         self.due = now + 1

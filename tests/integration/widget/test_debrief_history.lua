@@ -556,7 +556,6 @@ local runtime = context.serviceRuntime
 local recorder = runtime.byId.debrief
 local latest = files.decode(latestBytes)
 latest.saveAttempted, latest.savedPath = true, latestPath
-latest.savedSize = 55 * 1024
 local published = latest
 local stub = {
     generation = 1000,
@@ -630,9 +629,20 @@ state = open()
 nearbyReads = opens[flight13]
 choose(rows(state)[3], "Open")
 assert(waitFlight(13) == nearby and opens[flight13] == nearbyReads, "the bar's flight is reused")
+-- A held flight whose file is gone can't be read back, so it isn't released.
+os.remove(flight13)
+local kept
+predecode = function(file)
+    if file == previousPath and kept == nil then
+        kept = nearby.tiles ~= nil and not nearby.released
+    end
+end
 tapArrow("newer")
 previousReads = opens[previousPath]
 local shown = waitFlight(14)
+predecode = nil
+fixture.writeFile(flight13, flight13Bytes)
+assert(kept, "a flight whose file is gone keeps its charts")
 
 -- Leaving while a step loads keeps the flight last shown on the bar, read
 -- back when opened, and a saved latest off the bar lets go of its charts.
@@ -692,7 +702,7 @@ fixture.writeFile(previousPath, previousBytes)
 local function republish()
     fixture.writeFile(latestPath, latestBytes)
     latest = files.decode(latestBytes)
-    latest.saveAttempted, latest.savedPath, latest.savedSize = true, latestPath, 55 * 1024
+    latest.saveAttempted, latest.savedPath = true, latestPath
     published = latest
     stub.generation = stub.generation + 1
     pumpUntil(function()
@@ -819,7 +829,7 @@ waitFlight(13)
 -- A step that finds nothing reopens the flight it came from.
 local browse = context.debriefBrowse
 local gone, reopened = {}, 0
-here = context.debrief.result
+local here = context.debrief.result
 local browseStat, browseOpen = browse.ops.stat, browse.ops.open
 browse.ops.open = function(file, mode)
     if file == flight13 then

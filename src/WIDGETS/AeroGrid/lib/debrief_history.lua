@@ -828,6 +828,16 @@ function history.step(host, direction)
     end
 end
 
+--- Select the latest held in memory. Like a load, the previous view goes
+--- first, so its charts are collected before the latest's view is built.
+local function selectLatest(host, latest)
+    if host.debrief and host.debrief.result ~= latest then
+        view.destroy(host)
+        collectgarbage()
+    end
+    host.debriefSelected = { result = latest, live = true, progress = 50 }
+end
+
 local function advanceNavigation(host, state, allowance)
     local nav = state.nav
     local key = ARROW[nav.direction]
@@ -846,7 +856,7 @@ local function advanceNavigation(host, state, allowance)
             -- The latest comes back from the service, reloading if released.
             local latest = deps.latest(host)
             if latest and host.debriefFailure ~= latest then
-                host.debriefSelected = { result = latest, live = true, progress = 50 }
+                selectLatest(host, latest)
             else
                 finishOpen(host, state)
             end
@@ -856,7 +866,7 @@ local function advanceNavigation(host, state, allowance)
     elseif candidate == true then
         local latest = deps.latest(host)
         if latest and not latest.savedPath and host.debriefFailure ~= latest then
-            host.debriefSelected = { result = latest, live = true, progress = 50 }
+            selectLatest(host, latest)
         else
             nav[key] = false
         end
@@ -908,7 +918,7 @@ local function advanceSelected(host, state, selected, allowance)
             result = held
         else
             -- A flight read from its file can be let go and read again.
-            result.savedPath, result.savedSize = selected.path, selected.size
+            result.savedPath = selected.path
         end
         -- The decoder's garbage is collected in the next step, before the
         -- view build sees the result.
