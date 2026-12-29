@@ -77,8 +77,7 @@ Identify a flight by the broker's flight boundary sequence and epoch.
    temporary file. Cancel pending work if the model changes or its resolved
    archive ID changes.
 
-Keep the result on the debrief bar in memory while the bar shows it, unless
-browsing needs the memory. The bar shows the latest debrief until a flight
+Keep the result on the debrief bar in memory while the bar shows it. The bar shows the latest debrief until a flight
 is opened from Debrief history or stepped to; that flight then stays on the
 bar until a new latest replaces it, the model or layout changes, the bar is
 dismissed, or its file is deleted. A saved latest that is no longer on the
@@ -88,13 +87,10 @@ copy. Arming with no flight in
 progress, resetting the session, or changing models clears the latest result
 and the bar. After a reboot, saved flights open from Debrief history.
 
-Cache flights opened while browsing by file name. Returning to a cached
-flight reuses its result and rebuilds only its view. Closing the view
-releases the browsing cache while retaining the bar's flight. Start a fresh browsing cache when opening a flight from
-Debrief history. The cache holds up to 160 KiB of saved file bytes,
-counting the bar's flight and the latest while they're held. Before loading a flight that doesn't
-fit in memory, drop the browsing cache, then release the saved flights held for the
-bar; a released flight reloads from its file when opened.
+There is no browsing cache. Opening a flight from Debrief history or
+stepping to one reads and builds it from its file. Before loading, release
+the saved flight leaving the bar, so at most one saved flight is held. An
+unsaved latest is never released.
 
 ## File format (`lib/debrief_file.lua`)
 
@@ -191,9 +187,8 @@ next navigation skips unavailable flights.
 - **Host wiring** (`main.lua`): keep the bar's flight distinct from the
   recorder's latest and drop it when the latest is replaced or cleared or the
   model or layout changes. Detect the long press while held from the input
-  task (every AeroGrid long press uses 1.5 s). Release the browsing cache
-  when browsing ends and clear stale requests when their page or model
-  changes.
+  task (every AeroGrid long press uses 1.5 s). Clear stale requests when
+  their page or model changes.
 
 ## Implementation phases
 
@@ -221,7 +216,8 @@ Each phase leaves AeroGrid working and ends with its tests, `make format`,
 8. **Debrief history.** Done in #282.
 9. **Deleting.** Done in #283.
 10. **Header arrows and browsing cache.** Done in #284.
-11. **History dialog and debrief bar.** Done in #286.
+11. **History dialog and debrief bar.** Done in #286. The browsing cache
+    from #284 is removed there too: only the bar's flight is held.
 
 ### Finish
 

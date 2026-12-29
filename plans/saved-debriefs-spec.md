@@ -134,11 +134,11 @@ until it's dismissed, and its arrows step to the previous or next flight. Debrie
     scrolling the debrief's rows.
 32. Stepping to another flight shows the progress bar from requirement 17
     while it opens.
-33. Going back to a recently viewed flight doesn't read it from the SD card
-    again, unless memory ran short. When a flight doesn't fit, AeroGrid
-    frees recently viewed flights first, then the saved flight on the
-    debrief bar. A freed flight stays on the bar and is read from the SD
-    card again when opened.
+33. Only the flight on the debrief bar is kept in memory. Opening or
+    stepping to a flight reads it from the SD card, and the saved flight it
+    replaces on the bar is freed. A latest flight that couldn't be saved
+    (requirement 7) stays in memory until it's dismissed or replaced by a
+    new flight, so the arrows can still reach it.
 
 ### The debrief bar
 
@@ -146,7 +146,7 @@ until it's dismissed, and its arrows step to the previous or next flight. Debrie
     as today. It goes away on arming with no flight in progress, on a
     session reset, on changing model, or when dismissed (requirement 38).
 35. While the debrief bar is showing, reopening its debrief doesn't read it
-    from the SD card, unless it was freed (requirement 33).
+    from the SD card.
 36. After a restart there's no debrief bar. Flights, including the last
     one, are opened from the Debrief history.
 37. A flight opened from the Debrief history, or stepped to with the arrows,
