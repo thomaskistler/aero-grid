@@ -137,13 +137,12 @@ view: 0
     loader = widget / "lib/dashboard_loader.lua"
     loader_source = loader.read_text()
     if recipe.get("brighten_supporting_text", False):
-        theme_setup = "        context.theme = context.themeBuilder.build(context.themeMode)"
+        theme_setup = "        context.theme, context.panelOpacity = resolved, opacity"
         if loader_source.count(theme_setup) != 1:
             raise RuntimeError("Theme setup changed; update capture instrumentation explicitly.")
         loader_source = loader_source.replace(theme_setup, theme_setup + """
-        context.theme.rgb.textFaint = context.theme.rgb.textMuted
-        context.theme.color.textFaint = context.theme.color.textMuted
-""")
+        resolved.rgb.textFaint = resolved.rgb.textMuted
+        resolved.color.textFaint = resolved.color.textMuted""")
     inputs = fixture_inputs(recipe)
     if inputs:
         (widget / "capture-inputs.lua").write_text(inputs)
