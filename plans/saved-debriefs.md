@@ -222,7 +222,4 @@ Each phase leaves AeroGrid working and ends with its tests, `make format`,
 
 ### Finish
 
-12. **Documentation.** Update **Customize debrief** with Debrief history,
-    the debrief bar, the arrows and dismissing. Update the menu alt text, menu
-    and debrief screenshots, add a Debrief history screenshot, and document
-    the archive path in the developer guide.
+12. **Documentation.** Done in #287.
