@@ -76,7 +76,9 @@ return {
 }
 """
 # A real flight is armed and recorded through the production services.
-DEBRIEF_SCENES = ("debrief-settings", "debrief-tile", "debrief-ready", "debrief-view")
+DEBRIEF_SCENES = ("debrief-settings", "debrief-tile", "debrief-ready", "debrief-view", "debrief-history")
+# Saved example flights from the AG Debrief fixture, older than the scripted flight.
+DEBRIEF_ARCHIVE = ROOT / "tests/fixtures/sdcard/AEROGRID/debriefs/AGDBRF/debrief"
 DEBRIEF_FLIGHT = (800, 5300)
 DEBRIEF_SECTION = """debrief:
   size: compact
@@ -340,7 +342,7 @@ screenData:
         shutil.copyfile(ROOT / "tools/capture-assets/crackyak.png", sd / "IMAGES/crackyak.png")
         widget = sd / "WIDGETS/AeroGrid"
         (widget / "capture-inputs.lua").write_text(
-            DEBRIEF_INPUTS if scene in DEBRIEF_SCENES else DASHBOARD_INPUTS)
+            DEBRIEF_INPUTS if scene in DEBRIEF_SCENES and scene != "debrief-history" else DASHBOARD_INPUTS)
         loader = widget / "lib/dashboard_loader.lua"
         loader_source = loader.read_text()
         if loader_source.count("support.environment()") != 1:
@@ -474,6 +476,8 @@ panels:
         (settings / "AGCAP1.yaml").write_text(
             'version: 1\nmodelFilename: "model1.yml"\nrevision: 1\nflightCount: 41\narmed: "SFv"\n'
             'flight:\n  requireReceiver: false\n  minFlightDuration: 1\n  disarmDuration: 1\n')
+        if scene in ("debrief-view", "debrief-history"):
+            shutil.copytree(DEBRIEF_ARCHIVE, sd / "AEROGRID/debriefs/AGCAP1/Default")
     main = sd / "WIDGETS/AeroGrid/main.lua"
     source = main.read_text()
     needle = "    refresh = refresh,"
@@ -558,7 +562,7 @@ panels:
             local file = assert(io.open("/capture-ready.txt", "w"))
             io.write(file, "production Flight debrief scene ready")
             local view = context.editorUi and context.editorUi.drawerView
-            if scene ~= "debrief-ready" and scene ~= "debrief-view" and view then
+            if (scene == "debrief-settings" or scene == "debrief-tile") and view then
                 io.write(file, string.format("\\ndrawer shift %d total %d row 0\\n",
                     view.captureShift or 0, view.nextY))
             end
@@ -583,6 +587,15 @@ panels:
             end
             return settle()
         end
+        if scene == "debrief-history" then
+            local state = context.debriefHistory
+            if not state or not state.names or #state.names ~= 4 then return end
+            for _, name in ipairs(state.names) do
+                if not state.headers[name] then return end
+            end
+            if context.debriefHistoryModule.busy(context) then return end
+            return settle()
+        end
         local result = debriefResult(context)
         if not result or not context.debrief or context.debrief.result ~= result then return end
         if scene == "debrief-ready" then
@@ -597,6 +610,9 @@ panels:
             return
         end
         if not debriefReady(context) then return end
+        -- Wait until both arrows know whether there's a flight that way.
+        local browse = context.debriefBrowse
+        if not browse or not browse.nav or browse.nav.older == nil or browse.nav.newer == nil then return end
         return settle()
     end,
 """.replace("SCENE", scene))
@@ -962,6 +978,12 @@ def capture(executable, library, directory, scene, shift=0):
                 script += "1750 270 110 1\n1770 270 110 0\n"
         actions.write_text(script)
         mode = "actions=" + str(actions)
+    if scene == "debrief-history":
+        # Long-press into fullscreen, tap the AeroGrid icon, then the Debrief history tile.
+        actions = directory / "actions.txt"
+        actions.write_text("500 200 140 1\n600 200 140 0\n850 18 18 1\n860 18 18 0\n"
+                           "1100 390 120 1\n1120 390 120 0\n")
+        mode = "actions=" + str(actions)
     if scene == "navigation-location":
         actions = directory / "actions.txt"
         actions.write_text(
@@ -977,7 +999,7 @@ def capture(executable, library, directory, scene, shift=0):
         mode = "actions=" + str(actions)
     with (directory / "simulator.log").open("w") as log:
         try:
-            flight = scene in DEBRIEF_SCENES and scene not in ("debrief-settings", "debrief-tile")
+            flight = scene in ("debrief-ready", "debrief-view")
             environment = dict(os.environ, CAPTURE_TICKS="9000") if flight else None
             subprocess.run([str(executable), str(library), str(sd), str(frame),
                             str(regions), mode], stdout=log, env=environment,
@@ -1079,12 +1101,18 @@ def main():
         } if args.scene in DASHBOARD_SCENES else None),
         "method": ("Native TX16S framebuffer; fullscreen production Default dashboard with isolated sample inputs."
                    if args.scene in DASHBOARD_SCENES else
-                   ("Native TX16S framebuffer; isolated empty dashboard with a sample debrief section. "
+                   ("Native TX16S framebuffer; production Default dashboard with a sample debrief section "
+                    "and the four example saved flights from the AG Debrief fixture. "
+                    "Native taps open the AeroGrid menu and Debrief history."
+                    if args.scene == "debrief-history" else
+                    "Native TX16S framebuffer; isolated empty dashboard with a sample debrief section. "
                     "Settings drawers are cropped to the dialog and stitched."
                     if args.scene in ("debrief-settings", "debrief-tile") else
                     "Native TX16S framebuffer; production Default dashboard with a sample debrief section. "
                     "A scripted flight arms SF and drives the motor channel and synthetic telemetry "
-                    "through real services, which detect, record and show the flight.")
+                    "through real services, which detect, record and show the flight."
+                    + (" The four example saved flights from the AG Debrief fixture are older, so the "
+                       "previous arrow is enabled." if args.scene == "debrief-view" else ""))
                    if args.scene in DEBRIEF_SCENES else
                    "Native TX16S framebuffer; isolated sample layouts and editor command automation."
                    + (" Configuration drawers are cropped to the dialog and stitched from pages whose "

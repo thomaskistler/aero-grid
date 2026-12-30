@@ -108,8 +108,10 @@ Theme samples use `--scene theme-modern-dark`, `theme-modern-light`, or
 `theme-custom`; panel recipes also accept `theme: modern-light`.
 
 Flight debrief scenes are `debrief-settings`, `debrief-tile`, `debrief-ready`,
-and `debrief-view`. The last two fly a scripted flight of about 45 seconds
-through real services, so each takes over a minute.
+`debrief-view`, and `debrief-history`. `debrief-ready` and `debrief-view` fly a
+scripted flight of about 45 seconds through real services, so each takes over a
+minute. `debrief-view` and `debrief-history` add the AG Debrief fixture's four
+saved flights.
 
 ### Publish reviewed images
 
