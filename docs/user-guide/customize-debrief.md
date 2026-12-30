@@ -29,7 +29,7 @@ Drag up or down to browse the charts. The scroll bar on the right shows
 where you are in the debrief. Tap the bar or press **RTN** to return to the
 dashboard.
 
-Tap the arrows at the ends of the bar to step to the previous or next saved
+Tap the arrows at the ends of the bar to step to the previous or next
 flight. An arrow is dimmed when there's no flight that way.
 
 Yellow and red highlights help you spot warnings and critical readings from
@@ -45,9 +45,13 @@ many pauses the chart can run past its right edge, as on the Chart panel.
 
 ![Flight debrief showing flight 42 with RX battery, Link, Altitude and Current tiles](../assets/editor/debrief-view.png)
 
-The bar stays on the dashboard until you arm for a new flight, reset the
-session, or change model. To dismiss it sooner, long-press the bar while the
-debrief is open. A saved flight stays in the Debrief history.
+The bar keeps the flight you last opened or stepped to. It goes when you arm
+for a new flight, reset the session, change model or layout, or delete that
+flight. After a restart, open earlier flights from Debrief history.
+
+To dismiss it sooner, hold the bar for 1.5 seconds while the debrief is open.
+A saved flight stays in the Debrief history; a flight that couldn't be saved
+is gone.
 
 ## Debrief history
 
