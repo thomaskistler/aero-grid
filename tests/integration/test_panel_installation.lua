@@ -246,7 +246,7 @@ for catalogIndex, item in ipairs(editor.CATALOG) do
     assert(#context.document.panels == 0 and #context.panels == 0, "installation must start empty")
 
     frame(EVT_TOUCH_FIRST, { x = 50, y = 40 })
-    fixture.tick(60)
+    fixture.tick(150)
     untilReady(function()
         return context.editorUi ~= nil
     end, "long press did not open the editor")

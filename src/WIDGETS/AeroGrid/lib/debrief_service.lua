@@ -38,6 +38,8 @@ function debrief.new(env, support, runtime, submit)
         support = support,
         runtime = runtime,
         submit = submit,
+        -- Counts every time the latest debrief is replaced or cleared.
+        generation = 0,
     }, debrief)
 end
 
@@ -79,7 +81,7 @@ function debrief:configure(section, widths)
     self.job, self.tiles, self.widths, self.feeds = nil, {}, widths, {}
     self.history, self.session, self.count = history, nil, 0
     if not history or not section then
-        self.latest = nil
+        self.latest, self.generation = nil, self.generation + 1
         if self.saving then
             self.saving.result = nil
         end
@@ -125,8 +127,14 @@ function debrief:saveProgress()
     return saving and saving.result and saving.job.progress // 5 * 5 or nil
 end
 
+--- Drop the latest debrief: its bar goes and an unsaved flight is gone.
+function debrief:dismiss()
+    self.latest, self.generation = nil, self.generation + 1
+end
+
 function debrief:resetSession()
     self.latest, self.job, self.armSeen = nil, nil, nil
+    self.generation = self.generation + 1
     if self.saving then
         self.saving.result = nil
     end
@@ -207,7 +215,7 @@ local function begin(self, index, start, finish, frozen)
         scale = scale * 2
     end
     -- The previous debrief is released first to keep the peak heap down.
-    self.latest = nil
+    self.latest, self.generation = nil, self.generation + 1
     local session = self.session
     self.job = {
         history = self.history,
@@ -548,7 +556,7 @@ local function capture(self, slots, used)
                     self.latest = nil
                     self.saving = { result = result, job = self.submit(result) }
                 else
-                    self.latest = result
+                    self.latest, self.generation = result, self.generation + 1
                 end
                 break
             end
@@ -582,6 +590,7 @@ function debrief:update(now, slots)
                 end
                 if not flying then
                     self.latest, self.job, self.handled = nil, nil, math.max(self.handled, last)
+                    self.generation = self.generation + 1
                     if self.saving then
                         self.saving.result = nil
                     end
@@ -600,8 +609,7 @@ function debrief:update(now, slots)
         if saving.result and not saving.job.cancelled then
             saving.result.saveAttempted, saving.result.saveError = true, saving.job.error
             saving.result.savedPath = not saving.job.error and saving.job.filename or nil
-            saving.result.savedSize = saving.result.savedPath and saving.job.size or nil
-            self.latest = saving.result
+            self.latest, self.generation = saving.result, self.generation + 1
         end
         self.due = now + 1
         return 1

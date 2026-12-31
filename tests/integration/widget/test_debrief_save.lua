@@ -150,10 +150,7 @@ for _, index in ipairs({ 2, 3 }) do
     local job = jobs[index]
     assert(job.done and not job.error and not recorders[index]:result().saveError, job.error)
     local latest = recorders[index]:result()
-    assert(
-        latest.savedPath == job.filename and latest.savedSize == fstat(job.filename).size,
-        "retain the verified save"
-    )
+    assert(latest.savedPath == job.filename, "retain the verified save")
     assert(string.find(job.filename, "/debriefs/" .. id .. "/" .. contexts[index].layoutName .. "/", 1, true))
     assert(fstat(job.filename) and not fstat(job.filename .. ".tmp"))
 end

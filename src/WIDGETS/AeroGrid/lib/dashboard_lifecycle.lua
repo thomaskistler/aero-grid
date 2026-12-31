@@ -248,7 +248,6 @@ function module.new(dependencies)
         if context.debriefHistoryModule then
             context.debriefHistoryModule.release(context, true)
         end
-        context.debriefHistoryOverlay = nil
         context.debriefOverlay = nil
         context.debriefViewport = nil
         context.debriefContent = nil

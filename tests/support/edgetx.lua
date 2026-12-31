@@ -121,6 +121,7 @@ claim("DBLSIZE", LUA_CONSTANTS, "LROT_NUMENTRY(DBLSIZE, FONT(XL))", 5 * 256)
 claim("XXLSIZE", LUA_CONSTANTS, "LROT_NUMENTRY(XXLSIZE, FONT(XXL))", 6 * 256)
 claim("BOLD", LUA_CONSTANTS, "LROT_NUMENTRY(BOLD, FONT(BOLD))", 1 * 256)
 claim("FONT_MASK", FONTS_H, "FONT_MASK", 0x0F00)
+claim("RIGHT", "radio/src/gui/colorlcd/libui/libopenui_defines.h", "RIGHT", 0x08)
 
 -- A widget option type, sharing no numbering with the fonts above.
 claim("STRING", LUA_CONSTANTS, "LROT_NUMENTRY(STRING, WidgetOption::String)", 3)
@@ -134,13 +135,20 @@ claim("SWITCH", LUA_CONSTANTS, "LROT_NUMENTRY(SWITCH, WidgetOption::Switch)", 6)
 --- Reading these out of the wrong set is an easy and expensive mistake: the
 --- `sml` figures are 54, 33, 23, 14 and 10, and adopting them would rescale
 --- every text fitting decision the dashboard makes.
-claim("FONT_HEIGHT", "radio/src/fonts/lvgl/std/", "lv_font_en_{bold_XXL,bold_XL,L,XS,XXS}.c lv_font_t.line_height", {
-    [firmware.XXLSIZE] = 69,
-    [firmware.DBLSIZE] = 40,
-    [firmware.MIDSIZE] = 29,
-    [firmware.SMLSIZE] = 17,
-    [firmware.TINSIZE] = 12,
-})
+claim(
+    "FONT_HEIGHT",
+    "radio/src/fonts/lvgl/std/",
+    "lv_font_en_{bold_XXL,bold_XL,L,STD,XS,XXS}.c lv_font_t.line_height",
+    {
+        [firmware.XXLSIZE] = 69,
+        [firmware.DBLSIZE] = 40,
+        [firmware.MIDSIZE] = 29,
+        [firmware.SMLSIZE] = 17,
+        [firmware.TINSIZE] = 12,
+        -- The standard font, flags 0.
+        [0] = 21,
+    }
+)
 
 --- Baseline offsets of the same font set: pixels from the bottom of a
 --- font's line box up to the baseline its glyphs sit on.
@@ -161,15 +169,22 @@ claim("FONT_HEIGHT", "radio/src/fonts/lvgl/std/", "lv_font_en_{bold_XXL,bold_XL,
 --- Without them, two labels of different sizes can only be aligned by their
 --- tops or their bottoms, and both are wrong: see the test that measures how
 --- wrong.
-claim("FONT_BASE_LINE", "radio/src/fonts/lvgl/std/", "lv_font_en_{bold_XXL,bold_XL,L,XS,XXS}.c lv_font_t.base_line", {
-    [firmware.XXLSIZE] = 15,
-    [firmware.DBLSIZE] = 9,
-    [firmware.MIDSIZE] = 6,
-    [firmware.SMLSIZE] = 4,
-    [firmware.TINSIZE] = 3,
-})
+claim(
+    "FONT_BASE_LINE",
+    "radio/src/fonts/lvgl/std/",
+    "lv_font_en_{bold_XXL,bold_XL,L,STD,XS,XXS}.c lv_font_t.base_line",
+    {
+        [firmware.XXLSIZE] = 15,
+        [firmware.DBLSIZE] = 9,
+        [firmware.MIDSIZE] = 6,
+        [firmware.SMLSIZE] = 4,
+        [firmware.TINSIZE] = 3,
+        [0] = 5,
+    }
+)
 
 local FONT_NAMES = {
+    [0] = "STDSIZE",
     [firmware.TINSIZE] = "TINSIZE",
     [firmware.SMLSIZE] = "SMLSIZE",
     [firmware.MIDSIZE] = "MIDSIZE",
@@ -598,6 +613,7 @@ function support.constants()
     DBLSIZE = firmware.DBLSIZE
     XXLSIZE = firmware.XXLSIZE
     BOLD = firmware.BOLD
+    RIGHT = firmware.RIGHT
     STRING = firmware.STRING
     CHOICE = firmware.CHOICE
     SWITCH = firmware.SWITCH
@@ -1104,10 +1120,8 @@ function support.lvgl()
         end
 
         local heights = firmware.FONT_HEIGHT
-        local height = heights[properties.font and properties.font() or nil]
-        if type(height) ~= "number" then
-            height = heights[firmware.SMLSIZE]
-        end
+        local font = properties.font
+        local height = type(font) == "function" and heights[font()] or heights[font] or heights[firmware.SMLSIZE]
 
         -- firmware: a width of zero, or none at all, is not zero. `parseParam`
         -- turns `w == 0` into `LV_SIZE_CONTENT` (`lua/lua_lvgl_widget.cpp`) and a

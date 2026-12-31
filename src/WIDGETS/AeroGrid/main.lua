@@ -1256,14 +1256,59 @@ local function debriefResult(context)
     return service and service:result() or nil
 end
 
+local function modelFilename()
+    local info = model and model.getInfo and model.getInfo()
+    return info and info.filename
+end
+
+--- Counts every time the recorder's latest debrief is replaced or cleared.
+local function debriefGeneration(context)
+    local service = debriefRecorder(context)
+    return service and service.generation or 0
+end
+
+--- The flight on the debrief bar: the last one opened from the history or
+--- stepped to, or nothing once dismissed, until the latest debrief is
+--- replaced or cleared, the recorder is recreated, or the model or layout
+--- changes. Otherwise the latest.
+local function debriefBarResult(context)
+    local bar = context.debriefBar
+    if
+        bar
+        and (
+            bar.service ~= debriefRecorder(context)
+            or bar.generation ~= debriefGeneration(context)
+            or bar.modelFilename ~= modelFilename()
+            or bar.layout ~= context.layoutName
+        )
+    then
+        context.debriefBar, bar = nil, nil
+    end
+    if bar then
+        return bar.result
+    end
+    return debriefResult(context)
+end
+
+--- Put `result` on the debrief bar; nil leaves no bar.
+local function setDebriefBar(context, result)
+    context.debriefBar = {
+        result = result,
+        service = debriefRecorder(context),
+        generation = debriefGeneration(context),
+        modelFilename = modelFilename(),
+        layout = context.layoutName,
+    }
+end
+
 --- The result the debrief view shows: a flight selected while browsing
---- (nil while it loads), otherwise the latest.
+--- (nil while it loads), otherwise the flight on the bar.
 local function debriefTarget(context)
     local selected = context.debriefSelected
     if selected then
         return selected.result
     end
-    return debriefResult(context)
+    return debriefBarResult(context)
 end
 
 local function debriefProgress(context)
@@ -1284,14 +1329,16 @@ local function debriefProgress(context)
     if progress then
         return progress
     end
-    local result = service and service:result()
+    local result = debriefBarResult(context)
+    -- A saved latest debrief's view is the last quarter of preparing it.
+    local saved = result ~= nil and result.saveAttempted and result == debriefResult(context)
     if state then
         progress = context.debriefModule.progress(state)
-        if progress and result and result.saveAttempted then
+        if progress and saved then
             return 75 + progress // 4
         end
         return progress
-    elseif result and result.saveAttempted and not result.released then
+    elseif saved and result and not result.released then
         return 75
     end
 end
@@ -1332,7 +1379,11 @@ local function debriefPillWanted(context)
         local service = debriefRecorder(context)
         if service and service.saveProgress and service:saveProgress() then
             return isFullScreen()
-        elseif result and result.saveAttempted and context.debriefFailure ~= result then
+        elseif
+            result
+            and (result.saveAttempted or result ~= debriefResult(context))
+            and context.debriefFailure ~= result
+        then
             return isFullScreen()
         end
     end
@@ -1362,11 +1413,6 @@ local function debriefFailed(context, message)
     context.debriefFailure = context.debrief and context.debrief.result or debriefTarget(context)
     addError(context, "debrief: " .. tostring(message))
     showErrors(context)
-end
-
-local function modelFilename()
-    local info = model and model.getInfo and model.getInfo()
-    return info and info.filename
 end
 
 --- Record a request to open an overlay or the editor. It waits for its own
@@ -2526,7 +2572,7 @@ local function route(context, hidden, fullscreen, start)
     end
 
     if not fullscreen then
-        context.editorPress = nil
+        context.editorPress, context.debriefHold = nil, nil
     end
     if viewer and viewer.prepareIndex then
         return "log viewer"
@@ -2775,10 +2821,36 @@ local function editorContinues(state)
         and not state.drawerPending
 end
 
+--- Whether a still press, started at its arrival time, has become a long press.
+local function longPressed(context, press, now)
+    return press ~= nil and (now or getTime()) - press.started >= context.gesture.LONG_PRESS
+end
+
 --- Queued input, or a held long press, that the input task has yet to handle.
 local function inputWaiting(context, hidden)
     return not hidden
-        and (context.inputPending or context.editorPress and getTime() - context.editorPress.started >= 60)
+        and (
+            context.inputPending
+            or longPressed(context, context.editorPress)
+            or longPressed(context, context.debriefHold)
+        )
+end
+
+--- Close the debrief and take its flight off the bar, without asking. An
+--- unsaved flight is gone; a saved one stays in the Debrief history.
+local function dismissDebrief(context)
+    context.debriefDismiss, context.debriefHold = nil, nil
+    local history = context.debriefHistoryModule
+    if history and history.state(context) then
+        history.close(context)
+    elseif debriefShown(context) then
+        context.debriefModule.hide(context)
+    end
+    local service = debriefRecorder(context)
+    if service and service.dismiss then
+        service:dismiss()
+    end
+    setDebriefBar(context, nil)
 end
 
 local function inputReady(task, _, hidden)
@@ -2807,7 +2879,28 @@ local function inputStep(task)
         context.touchTapHandled = true
         return
     end
+    -- A hold ends with the view or flight it started on.
+    local hold, sheet = context.debriefHold, context.debrief
+    if hold and not (sheet == hold.view and sheet.shown and sheet.result == hold.result) then
+        context.debriefHold = nil
+    end
     -- Hold timing uses arrival time, not the deferred grant's time.
+    if
+        context.debriefHold
+        and not (context.inputQueue and #context.inputQueue > 1)
+        and longPressed(context, context.debriefHold, context.inputTime)
+    then
+        context.debriefDismiss = true
+    end
+    if context.debriefDismiss then
+        dismissDebrief(context)
+        if context.debrief then
+            -- The release that ends the long press is no tap.
+            context.debrief.press = context.gesture.cancel(context.debrief.press)
+        end
+        context.touchTapHandled = true
+        return
+    end
     if
         not context.editorUi
         and not context.locationDetails
@@ -2827,7 +2920,7 @@ local function inputStep(task)
         if
             context.editorPress
             and not (context.inputQueue and #context.inputQueue > 1)
-            and (context.inputTime or getTime()) - context.editorPress.started >= 60
+            and longPressed(context, context.editorPress, context.inputTime)
         then
             context.editorPress = nil
             requestOpen(context, "editor")
@@ -2845,6 +2938,9 @@ local function inputStep(task)
             context.touchTapHandled = true
         end
         handleEvent(context, widgetEvent, touchState)
+        if context.debriefDismiss then
+            dismissDebrief(context)
+        end
     end
 end
 
@@ -2899,8 +2995,8 @@ local DERIVE_SLOTS = 12
 local DEBRIEF_PILL_SLOTS = 8
 -- Slots per scroll bar fade step: an opacity change per segment.
 local DEBRIEF_BAR_SLOTS = 4
--- Slots per Debrief history step: listing or a few header reads, like a
--- debrief save step.
+-- Slots per step while browsing from an open debrief: listing or a few
+-- header reads, like a debrief save step.
 local HISTORY_SLOTS = 6
 
 --- Whether the latest debrief's view still has to be built. Building starts
@@ -2965,6 +3061,10 @@ local function debriefHistory(context)
         local modules = debriefArchive(context)
         modules.view = modules.view or assert(loadModule(context.path, "lib/debrief_view.lua"))
         modules.modelFilename, modules.latest = modelFilename, debriefResult
+        modules.bar, modules.setBar, modules.generation = debriefBarResult, setDebriefBar, debriefGeneration
+        if not context.settingsUiModule then
+            context.settingsUiModule = assert(loadModule(context.path, "lib/settings_ui.lua"))
+        end
         context.debriefHistoryModule = assert(loadModule(context.path, "lib/debrief_history.lua", modules))
     end
     return context.debriefHistoryModule
@@ -2979,10 +3079,10 @@ local function openOverlay(context, request)
         end
         return
     elseif kind == "debrief" then
-        local result = debriefResult(context)
+        local result = debriefBarResult(context)
         if result and result.released and not debriefReady(context) then
             local reloading, reloadError = pcall(function()
-                debriefHistory(context).browseLatest(context, result)
+                debriefHistory(context).browse(context, result)
             end)
             if not reloading then
                 addError(context, "debrief history: " .. tostring(reloadError))
@@ -2993,9 +3093,9 @@ local function openOverlay(context, request)
         local ok, openError = pcall(context.debriefModule.open, context, result, request)
         if not ok then
             debriefFailed(context, openError)
-        elseif debriefShown(context) and context.debrief.arrows then
+        elseif debriefShown(context) then
             local browsing, browseError = pcall(function()
-                debriefHistory(context).browseLatest(context, result)
+                debriefHistory(context).browse(context, result)
             end)
             if not browsing then
                 addError(context, "debrief history: " .. tostring(browseError))
@@ -3125,12 +3225,13 @@ local function hostReady(task, _, hidden)
             return true
         end
     elseif kind == "history" then
-        -- Decoding a flight runs behind the history, with panels held, so it
-        -- takes steps as large as building the debrief view.
+        -- Panels are held while the dialog fills or a flight decodes, so
+        -- those steps are as large as building the debrief view.
         local selected = context.debriefSelected
         local decoding = selected and selected.decoder
         local history = context.debriefHistoryModule.state(context)
-        task.cost = history.closing and 1 or math.min(decoding and DEBRIEF_SLOTS or HISTORY_SLOTS, slots)
+        local large = decoding or context.debriefHistory ~= nil
+        task.cost = history.closing and 1 or math.min(large and DEBRIEF_SLOTS or HISTORY_SLOTS, slots)
         return true
     elseif kind == "debrief" or kind == "location" then
         task.cost = 1
@@ -3370,7 +3471,7 @@ local function enrolHost(context, now, hidden)
     if context.menuDue then
         wanted = want(context, wanted, "menuTask", stamp)
     end
-    if context.inputPending or context.editorPress then
+    if context.inputPending or context.editorPress or context.debriefHold then
         wanted = want(context, wanted, "inputTask", stamp)
     end
     if kind then
