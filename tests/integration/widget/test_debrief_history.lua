@@ -90,6 +90,31 @@ local function rows(state)
     return shown
 end
 
+local function choose(rect, choice)
+    local previous = fixture.lvglMock.menu()
+    tap(rect)
+    pumpUntil(function()
+        return fixture.lvglMock.menu() ~= previous
+    end, "the flight menu did not open")
+    local menu = fixture.lvglMock.menu()
+    for index, value in ipairs(menu.values) do
+        if value == choice then
+            menu.set(index)
+            return menu
+        end
+    end
+    error("missing flight action: " .. choice)
+end
+
+local function askDelete(row)
+    local previous = fixture.lvglMock.confirm()
+    local menu = choose(row.rect, "Delete")
+    pumpUntil(function()
+        return fixture.lvglMock.confirm() ~= previous
+    end, "the delete confirmation did not open")
+    return fixture.lvglMock.confirm(), menu
+end
+
 pumpUntil(function()
     local owner = context.flightBroker
     return not context.stage and owner and owner:debriefOwner() == "owned"
@@ -177,8 +202,13 @@ local size = #state.rows
 assert(size >= 4 and #page == size, "rows fill the page: " .. #page)
 assert(#state.names == 15, "listed " .. #state.names)
 assert(not fstat(folder .. "/2026-12-21-100000.bin.tmp"), "an unfinished save is removed when listing")
-assert(page[1].right.properties.text == "Saved by a newer AeroGrid" and not page[1].enabled)
-assert(page[2].right.properties.text == "Damaged" and not page[2].enabled)
+assert(page[1].right.properties.text == "Saved by a newer AeroGrid" and page[1].enabled)
+assert(page[2].right.properties.text == "Damaged" and page[2].enabled)
+assert(
+    page[1].left.properties.color == context.theme.color.textFaint
+        and page[2].left.properties.color == context.theme.color.textFaint,
+    "unreadable flights stay faint even when their row menu is available"
+)
 assert(page[2].left.properties.text == "Dec 19, 10:00", "a damaged row is dated from its name")
 assert(page[3].enabled and page[3].left.properties.text == "Flight 99  Dec 18, 10:00", page[3].left.properties.text)
 assert(page[4].left.properties.text == "Flight 12  Dec 12, 10:00")
@@ -186,10 +216,10 @@ assert(page[4].accent.properties.color == context.theme.color.critical, "the wor
 assert(not state.newer.enabled and state.older.enabled)
 
 -- A file that fails to open is marked Damaged and kept.
-tap(page[3].rect)
+choose(page[3].rect, "Open")
 pumpUntil(settled)
 assert(not context.debriefSelected and rows(state)[3].right.properties.text == "Damaged")
-assert(not rows(state)[3].enabled and fstat(damagedPath), "a damaged file is kept")
+assert(rows(state)[3].enabled and fstat(damagedPath), "a damaged file is kept and still has actions")
 input(EVT_VIRTUAL_EXIT)
 state = open()
 assert(rows(state)[3].right.properties.text == "Damaged", "a failed open stays Damaged until restart")
@@ -214,7 +244,7 @@ assert(state.page == 1 and state.newer.enabled)
 -- A listed flight removed before it's opened is dropped too.
 local removed = tonumber(firstFlight())
 os.remove(paths[removed])
-tap(rows(state)[1].rect)
+choose(rows(state)[1].rect, "Open")
 pumpUntil(settled)
 assert(not context.debriefSelected and #state.names == 13 and tonumber(firstFlight()) ~= removed)
 
@@ -222,7 +252,7 @@ assert(not context.debriefSelected and #state.names == 13 and tonumber(firstFlig
 local target = rows(state)[1]
 local number = tonumber(firstFlight())
 local progress = {}
-tap(target.rect)
+choose(target.rect, "Open")
 pumpUntil(function()
     local pill = context.debriefPill
     if pill and pill.progress then
@@ -261,7 +291,7 @@ local function press(rect)
     fixture.tick(5)
     callback(EVT_TOUCH_BREAK, point)
 end
-press(rows(state)[1].rect)
+choose(rows(state)[1].rect, "Open")
 pumpUntil(function()
     local selected = context.debriefSelected
     return selected and selected.progress > 0
@@ -284,7 +314,7 @@ ops.close = function(handle)
     handles = handles - 1
     return closeFile(handle)
 end
-press(rows(state)[1].rect)
+choose(rows(state)[1].rect, "Open")
 pumpUntil(function()
     local selected = context.debriefSelected
     return selected and selected.progress > 0
@@ -375,7 +405,7 @@ assert(#rows(state) > 0 and firstFlight() == "13", "the current list stays while
 pumpUntil(settled)
 assert(#state.names == 15 and firstFlight() == "14", "a quick save is listed")
 -- So is one that runs while a flight opened from the history is shown.
-tap(rows(state)[2].rect)
+choose(rows(state)[2].rect, "Open")
 pumpUntil(function()
     return context.debrief and context.debrief.shown
 end, "the flight did not open")
@@ -392,6 +422,16 @@ pumpUntil(settled)
 fixture.tick(60)
 pumpUntil(settled)
 assert(#state.names == 16 and firstFlight() == "15", "a save during an opened flight is listed")
+-- A save starting after the confirmation opens prevents the removal.
+local prompt = askDelete(rows(state)[1])
+pending = true
+prompt.confirm()
+pumpUntil(settled)
+assert(fstat(folder .. "/2026-12-28-100000.bin") and firstFlight() == "15")
+assert(state.status.properties.text == "Saving a flight...")
+pending = false
+fixture.tick(60)
+pumpUntil(settled)
 owner.debriefSaves = saves
 input(EVT_VIRTUAL_EXIT)
 
@@ -406,7 +446,8 @@ local function pillText()
 end
 local runtime = context.serviceRuntime
 local recorder = runtime.byId.debrief
-local latest = files.decode(select(2, flight(99, 26)))
+local latestPath, latestBytes = flight(15, 28)
+local latest = files.decode(latestBytes)
 latest.saveAttempted = true
 runtime.byId.debrief = {
     result = function()
@@ -418,7 +459,7 @@ pumpUntil(function()
 end, "the latest pill did not show")
 state = open()
 assert(pillText() == nil, "no latest pill over the history")
-tap(rows(state)[1].rect)
+choose(rows(state)[2].rect, "Open")
 pumpUntil(function()
     return context.debrief and context.debrief.shown
 end, "the flight did not open")
@@ -426,6 +467,27 @@ assert(context.debrief.result ~= latest, "the selected flight is shown, not the 
 input(EVT_VIRTUAL_EXIT)
 pumpUntil(settled)
 assert(pillText() == nil, "back on the history, still no latest pill")
+local removeFile = state.ops.remove
+state.ops.remove = function(file)
+    assert(file == latestPath)
+    return false, "write protected"
+end
+prompt = askDelete(rows(state)[1])
+assert(prompt.title == "Delete flight 15?" and prompt.message == "This can't be undone.")
+prompt.cancel()
+prompt.confirm()
+pumpUntil(settled)
+assert(not fixture.lvglMock.message() and fstat(latestPath) and firstFlight() == "15", "cancel leaves the file alone")
+prompt = askDelete(rows(state)[1])
+prompt.confirm()
+pumpUntil(settled)
+assert(fixture.lvglMock.message().title == "Delete failed")
+assert(fstat(latestPath) and firstFlight() == "15", "failed deletion keeps the file and row")
+state.ops.remove = removeFile
+prompt = askDelete(rows(state)[1])
+prompt.confirm()
+pumpUntil(settled)
+assert(not fstat(latestPath) and #state.names == 15 and firstFlight() == "14", "latest file and row are gone")
 input(EVT_VIRTUAL_EXIT)
 pumpUntil(function()
     return pillText() ~= nil and context.debrief and context.debrief.result == latest
@@ -442,9 +504,6 @@ assert(message(state) == "Cannot read saved flights from the SD card.", message(
 fixture.radio.unreadable = nil
 input(EVT_VIRTUAL_EXIT)
 
-print("  debrief history worst callback " .. worst)
-assert(worst < 17500, "history callback exceeded budget: " .. worst)
-
 -- After a reboot the saved flights are listed again, here on a 320x240 screen.
 definition = fixture.module("main.lua")
 local small = { x = 0, y = 0, w = 320, h = 240 }
@@ -454,8 +513,20 @@ pumpUntil(function()
     return not context.stage and broker and broker:debriefOwner() == "owned"
 end, "model settings did not link after reboot")
 state = open()
-assert(#state.names == 16 and rows(state)[1].left.properties.text == "Flight 15  Dec 28, 10:00")
+assert(#state.names == 15 and rows(state)[1].left.properties.text == "Flight 14  Dec 27, 10:00")
 local last = state.rows[#state.rows].rect
 assert(#state.rows >= 3 and last.y + last.h <= state.newer.rect.y, "rows fit above the paging controls")
 assert(state.older.rect.x + state.older.rect.w <= 320 and state.newer.rect.y + state.newer.rect.h <= 240)
+local menu
+prompt, menu = askDelete(rows(state)[3])
+assert(#menu.values == 1 and menu.values[1] == "Delete", "a newer-format flight can be deleted but not opened")
+assert(prompt.title == "Delete Dec 20, 10:00?")
+prompt.confirm()
+pumpUntil(settled)
+assert(not fstat(folder .. "/2026-12-20-100000.bin") and #state.names == 14)
+prompt = askDelete(rows(state)[3])
+assert(prompt.title == "Delete Dec 19, 10:00?", "damaged rows also have a date-based delete action")
 input(EVT_VIRTUAL_EXIT)
+
+print("  debrief history worst callback " .. worst)
+assert(worst < 17500, "history callback exceeded budget: " .. worst)
