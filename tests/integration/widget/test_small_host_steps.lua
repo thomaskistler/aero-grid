@@ -37,7 +37,8 @@ context.locationDetailsModule = {
 }
 state.closing = true
 tick()
-assert(flights == 1 and closes == 1 and context.remainingSlots == context.scheduler.budget.capacity - 2)
+-- Two one-slot turns plus one whole slot of turn overhead.
+assert(flights == 1 and closes == 1 and context.remainingSlots == context.scheduler.budget.capacity - 3)
 assert(spent() == spentBefore + 1 and not context.scheduler.state(context.hostTask).pending)
 
 state = {}
@@ -60,7 +61,7 @@ spentBefore = spent()
 tick()
 assert(closes == 2 and flights == before + 1)
 assert(spent() == spentBefore + 1)
-assert(context.remainingSlots == context.scheduler.budget.capacity - 2)
+assert(context.remainingSlots == context.scheduler.budget.capacity - 3)
 context.aeroMenuModal = false
 
 local retired
@@ -88,5 +89,5 @@ before, spentBefore = flights, spent()
 tick()
 assert(rebuilds == 1 and flights == before + 1 and context.stage == "probe")
 assert(spent() == spentBefore + 4 and not context.scheduler.state(context.hostTask).pending)
-assert(context.remainingSlots == context.scheduler.budget.capacity - 5)
+assert(context.remainingSlots == context.scheduler.budget.capacity - 6)
 assert(#context.errors == 0, table.concat(context.errors, "\n"))

@@ -2,6 +2,7 @@
 
 local root = assert(...)
 local fixture = assert(loadfile(root .. "/tests/support/widget_fixture.lua"))(root).new()
+local NO_TASKS = {}
 local noGrant = assert(loadfile(root .. "/tests/support/no_grant.lua"))()
 fixture.reset()
 fixture.lvglMock.setFullScreen(true)
@@ -114,7 +115,7 @@ local broker = {
     documentLoaded = true,
     filename = context.aerogridMenu.modelFilename,
     tasks = function()
-        return {}
+        return NO_TASKS
     end,
 }
 local flightSteps = 0

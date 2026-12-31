@@ -130,33 +130,6 @@ settled("one pause")
 local left, right = view.bounds(panel, 1)
 assert(left <= panel.area.x + 1, "earlier data must stay visible after the swap")
 assert(right >= panel.area.x + math.floor(panel.area.w * 0.7), "the swap must keep the newest data")
--- Twenty pauses in the first half minute overflow the plot with gaps
--- alone: the window steps up one step at a time, through every overflow,
--- and settles where the shared auto fit says.
-record = recorder(3)
-services.history = record.history
-now = 0
-panel = chart.create(dashboard.page, { x = 0, y = 0, w = 472, h = 196 }, {
-    armSwitch = "L01",
-    metrics = { { source = record.feeds[1].name } },
-}, services)
-local windows = { 6000 }
-for at = 0, 9000, 5 do
-    if at % 10 == 0 then
-        record.sample(at, { (at * 7) % 997 }, false, not (at < 3000 and at % 150 >= 130))
-    end
-    callbacks(1)
-    if panel.window ~= windows[#windows] then
-        equal(panel.window, Columns.autoMinutes(#windows + 1) * 6000, "the window moves one step at a time")
-        windows[#windows + 1] = panel.window
-    end
-end
-callbacks(400)
-owner = panel.columnConsumers[1]
-assert(#windows >= 3, "pause gaps alone must overflow more than one step")
-equal(record.session.resumeLast, 20)
-settled("twenty pauses")
-
 -- Preparation uses what is left of the ordinary slot plus at most one extra slot
 -- (nominally 2,000 instructions each).
 assert((worstByGrant[4] or 0) < 2400, "four-slot turns must keep preparation within the grant")

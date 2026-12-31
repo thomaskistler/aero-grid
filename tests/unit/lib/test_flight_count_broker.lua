@@ -50,7 +50,7 @@ local storeEnv = {
         return "AGNEW1"
     end,
 }
-local sidecar = load("lib/model_settings_sidecar.lua")
+local sidecar = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/model_settings_sidecar.lua"))(storeEnv.verifiedFile)
 storeEnv.sidecar = sidecar
 local store = storeModule.new("/WIDGETS/AeroGrid/", load("lib/yaml.lua"), storeEnv, operations)
 

@@ -63,6 +63,9 @@ local linkStatus = {
     -- is still a number on a screen: five hertz is indistinguishable from fifty
     -- and costs a tenth as much of the shared instruction budget.
     refreshInterval = 20,
+    -- Reading and publishing the link takes about two slots even when nothing
+    -- on screen changes.
+    refreshCost = 2,
     settings = {
         { key = "label", label = "Label", type = "string", default = "LINK" },
         { key = "rssiSource", label = "RSSI source", type = "string", default = "RSSI" },

@@ -48,7 +48,7 @@
 
 local diagnostics = {
     id = "host-diagnostics",
-    supportedSpans = { "2x2", "3x2", "4x2", "2x3", "3x3", "4x3", "2x4", "3x4", "4x4" },
+    supportedSpans = {},
     -- Read, not watched. Nothing here changes between frames except a panel
     -- failing or a source binding, and neither is worth a frame.
     refreshInterval = 50,
@@ -85,6 +85,12 @@ local diagnostics = {
 
 --- Most lines any section will draw, whatever its span.
 local MAX_LINES = 12
+
+for rows = 2, 8 do
+    for columns = 2, 8 do
+        diagnostics.supportedSpans[#diagnostics.supportedSpans + 1] = columns .. "x" .. rows
+    end
+end
 
 --- The host scheduler's cumulative counters, or nil for previews.
 local function schedulerStats(context)

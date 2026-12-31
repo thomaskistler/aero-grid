@@ -2,6 +2,7 @@
 
 local root = assert(...)
 local fixture = assert(loadfile(root .. "/tests/support/widget_fixture.lua"))(root).new()
+local NO_TASKS = {}
 fixture.reset()
 fixture.lvglMock.setFullScreen(true)
 local definition = fixture.module("main.lua")
@@ -24,7 +25,7 @@ local broker = {
     documentLoaded = true,
     filename = menu.modelFilename,
     tasks = function()
-        return {}
+        return NO_TASKS
     end,
 }
 context.flightFactory = { broker = broker }

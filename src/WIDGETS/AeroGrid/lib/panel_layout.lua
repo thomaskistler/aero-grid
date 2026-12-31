@@ -19,6 +19,9 @@ function module.install(theme)
         if frame.labelHidden then
             return 0, true
         end
+        if frame.badgeHidden then
+            return frame.labelWidth, false
+        end
         local right = math.max(frame.badgeX, frame.badgeX + frame.badgeWidth - theme.measureText(font, text)) - 4
         local width = math.max(0, right - frame.labelX)
         local hidden = width < MIN_LABEL_WIDTH
@@ -76,7 +79,39 @@ function module.install(theme)
             badgeWidth = content
         end
         local badgeX = math.max(pad, rect.w - padRight - badgeWidth)
-        local labelHeight = theme.fontHeight(fonts.label)
+        local labelFont = fonts.label
+        local labelY = compact
+        -- A panel too short for a header row above a centred reading keeps its
+        -- heading on a row of its own, stepped down to TINSIZE where SMLSIZE
+        -- will not fit, and the reading moves below it. A smaller heading has
+        -- no room for the badge; the accent and reading colour still carry the
+        -- state. Without this every one-row panel on a dense grid was a number
+        -- with nothing saying what it measures.
+        local badgeHidden, bodyTop = false, nil
+        if rect.h < 3 * theme.fontHeight(labelFont) then
+            local reading = theme.fontAscent(SMLSIZE)
+            local readingTop = math.floor(rect.h / 2) - math.ceil(reading / 2)
+            if labelY + theme.fontAscent(labelFont) + 2 > readingTop then
+                local stacked = nil
+                for _, font in ipairs({ labelFont, TINSIZE }) do
+                    -- Room for a heading's `Q` or bracket below its baseline.
+                    local heading = theme.fontAscent(font) + theme.fontBaseLine(font) - 1
+                    local slack = rect.h - heading - reading
+                    if not stacked and slack >= 0 then
+                        stacked = font
+                        labelY = math.min(compact, math.floor(slack / 3))
+                        bodyTop = labelY + heading
+                    end
+                end
+                if stacked then
+                    badgeHidden = stacked ~= fonts.label
+                    labelFont = stacked
+                else
+                    badgeHidden, labelY = true, compact
+                end
+            end
+        end
+        local labelHeight = theme.fontHeight(labelFont)
         local labelX = pad
         -- **The heading is pinned to the top of its band, not centred in it.** A
         -- heading is furniture: it says what the panel is, and it should land in
@@ -102,7 +137,7 @@ function module.install(theme)
         local extent = math.max(1, (rect.h - 4) - compact)
         local centred = theme.clampToPanel(
             theme.centreInBand({ y = compact, h = math.floor(extent / 4) }, labelHeight),
-            fonts.label,
+            labelFont,
             rect.h
         )
         local top = math.max(compact + labelHeight + 2, centred + labelHeight + 2)
@@ -113,7 +148,6 @@ function module.install(theme)
         -- heading starts at the panel's own top inset, which is 2 px on a short
         -- panel and 6 on any other, against a clamp that binds only above
         -- `rect.h - 13`. The nearest that comes to binding is 2 against 40.
-        local labelY = compact
 
         if reserved then
             -- The header shares the obstructed band, so it moves along to its right
@@ -130,11 +164,7 @@ function module.install(theme)
         -- Reserve vertical room whenever an unbadged heading can be shown.
         -- State changes refit its text, but must not resize the reading below it.
         local labelWidth = badgeX + badgeWidth - labelX
-        local labelHidden = labelWidth < MIN_LABEL_WIDTH
-        if not labelHidden and rect.h < 3 * labelHeight then
-            local readingTop = math.floor(rect.h / 2) - math.ceil(theme.fontAscent(SMLSIZE) / 2)
-            labelHidden = labelY + theme.fontAscent(fonts.label) + 2 > readingTop
-        end
+        local labelHidden = labelWidth < MIN_LABEL_WIDTH or (badgeHidden and bodyTop == nil)
         -- A hidden label has no width rather than a token one, so a panel too narrow
         -- to carry both still has coherent geometry.
         if labelHidden then
@@ -153,8 +183,10 @@ function module.install(theme)
             -- as well, because a row is pinned by its baseline and the descent below
             -- that baseline is what the floor inset has to absorb. `theme.ladder`
             -- is not handed the typography, so the frame is where the two meet.
-            labelFont = fonts.label,
+            labelFont = labelFont,
             labelY = labelY,
+            -- First row below a stacked heading, or nil where the reading is centred.
+            bodyTop = not labelHidden and bodyTop or nil,
             badgeWidth = badgeWidth,
             badgeX = badgeX,
             labelX = labelX,
@@ -164,6 +196,7 @@ function module.install(theme)
             -- reason: the reading and its state are what a pilot needs, and the source
             -- name is the part that can be given up.
             labelHidden = labelHidden,
+            badgeHidden = badgeHidden,
             top = top,
             bottom = 4,
             reserved = reserved,
@@ -328,8 +361,9 @@ function module.install(theme)
     ---@param rect AeroGridRect
     ---@param rows integer Supporting rows the panel grants.
     ---@param visual boolean Whether the panel grants a visualization.
+    ---@param barTop? integer Where a granted bar begins.
     ---@return integer
-    function theme.readingRoom(frame, rect, rows, visual, centre, floorY)
+    function theme.readingRoom(frame, rect, rows, visual, centre, floorY, barTop)
         local reserved = frame.reserved
         local shared = reserved ~= nil or not frame.labelHidden or (rows or 0) > 0 or visual == true
         local room = shared and math.floor(rect.h / 2) or rect.h
@@ -338,7 +372,9 @@ function module.install(theme)
             room = math.min(room, math.max(1, rect.h - 2 * headerBottom))
         end
         if reserved and not reserved.side then
-            room = math.min(room, math.max(1, rect.h - reserved.h))
+            -- The reading starts below the button, so a granted bar is its floor.
+            local floor = visual == true and barTop or rect.h
+            room = math.min(room, math.max(1, floor - reserved.h))
         end
         -- **And never deep enough to reach the supporting row.** A reading centred
         -- on the panel is symmetric about that centre, so what it may occupy
@@ -625,6 +661,48 @@ function module.install(theme)
         return math.min(top, math.max(0, panelHeight - ink))
     end
 
+    local DESCENDING_FONTS
+    --- Step free text down until its descenders stay on the panel below the
+    --- heading. Returns the font, the form, and the line-box top that keeps it
+    --- there, or nil where centring already does.
+    ---@return any font
+    ---@return integer formIndex
+    ---@return integer? y
+    function theme.fitDescending(forms, frame, ladder, rect, font, formIndex)
+        DESCENDING_FONTS = DESCENDING_FONTS or { XXLSIZE, DBLSIZE, MIDSIZE, SMLSIZE, TINSIZE }
+        local headerBottom = ladder.top
+        if not frame.labelHidden then
+            headerBottom = math.max(headerBottom, frame.labelY + theme.fontAscent(frame.labelFont) + 1)
+        end
+        local started = false
+        for _, candidate in ipairs(DESCENDING_FONTS) do
+            started = started or candidate == font
+            if started then
+                -- A smaller font is never wider, so only the wording is refitted.
+                local index = candidate == font and formIndex or #forms
+                if candidate ~= font then
+                    for form = 1, #forms do
+                        if theme.measureText(candidate, forms[form]) <= frame.content then
+                            index = form
+                            break
+                        end
+                    end
+                end
+                local ascent = theme.fontAscent(candidate)
+                local ink = ascent + math.floor(theme.fontHeight(candidate) * 3 / 21 + 0.5)
+                local top = theme.bodyTop(ladder, ascent)
+                if top + ink <= rect.h then
+                    return candidate, index, nil
+                end
+                top = rect.h - ink
+                if top >= headerBottom or candidate == TINSIZE then
+                    return candidate, index, top
+                end
+            end
+        end
+        return font, formIndex, nil
+    end
+
     --- Lay out a standard panel into a table the panel owns.
     ---
     --- **Most panels are one arrangement with different words in it**: a
@@ -670,6 +748,8 @@ function module.install(theme)
     --- `unit`: a unit that rides beside the reading, or nil for none.
     --- `unitRequired`: the unit carries magnitude and may not be dropped -- a
     ---   distance's `km` against a voltage's `V`.
+    --- `descends`: the reading is free text whose descenders ("Sport") must stay
+    ---   on the panel; the font steps down, as far as TINSIZE, until they do.
     --- `rowItems`: 1, 2 or 3, what the supporting row will actually hold. Not what
     ---   the panel could put there: a row of two on a panel drawing one
     ---   puts a lone caption on the left slot, which is a defect this project
@@ -723,6 +803,10 @@ function module.install(theme)
             formIndex = 1
         else
             font, formIndex = theme.fitReading(spec.forms, frame.content, ladder.room)
+        end
+        local descendY
+        if spec.descends and not rows then
+            font, formIndex, descendY = theme.fitDescending(spec.forms, frame, ladder, rect, font, formIndex)
         end
 
         -- **One name for the reading's band.** Three panels called this
@@ -863,7 +947,7 @@ function module.install(theme)
         -- The line box's top, which for a string that does not descend is also
         -- the ink's top. `height` is the box and `ink` is what is drawn; the block
         -- was measured in ink, so the offset inside it is too.
-        out.valueY = blockTop + math.floor((blockHeight - ink) / 2)
+        out.valueY = descendY or blockTop + math.floor((blockHeight - ink) / 2)
 
         -- A bar spans the panel by design and sits on its floor rather than in a
         -- band; a supporting row sits in the tertiary band above it.

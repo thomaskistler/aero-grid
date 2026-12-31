@@ -32,9 +32,9 @@ local draft = { dirty = true }
 context.editorSession, context.editorUi = draft, { saving = {} }
 context.aeroMenuModal = true
 context.editorUiModule = {
-    close = function(_, discard)
+    close = function()
         assert(context.hostTask.cost == context.scheduler.budget.capacity)
-        assert(not discard and not context.editorUi.saving)
+        assert(not context.editorUi.saving)
         closed = closed + 1
         context.editorUi = nil
     end,

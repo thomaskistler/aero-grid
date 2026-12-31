@@ -28,7 +28,7 @@ Writing a layout file by hand or with an AI agent? The
 ## Using the panel settings
 
 Each panel page lists the settings exactly as they appear when you tap a
-panel's gear in the [on-radio editor](../user-guide/edit-dashboard.md).
+panel in the [on-radio editor](../user-guide/edit-dashboard.md).
 The controls behave the same way in every panel:
 
 | Control | How it works |

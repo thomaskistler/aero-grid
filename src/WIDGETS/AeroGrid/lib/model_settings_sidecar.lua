@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: GPL-2.0-only
 
 local sidecar = {}
+local verifiedFile = assert(..., "model_settings_sidecar needs verified_file")
 local seeded = false
 local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
@@ -8,13 +9,23 @@ function sidecar.validId(id)
     return type(id) == "string" and string.match(id, "^AG[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]$") ~= nil
 end
 
+local function root(widgetPath)
+    return verifiedFile.sdRoot(widgetPath) .. "AEROGRID/"
+end
+
 function sidecar.path(widgetPath, id)
     if not sidecar.validId(id) then
         return nil, "Invalid model settings ID"
     end
-    local base = string.sub(widgetPath, -1) == "/" and widgetPath or widgetPath .. "/"
-    local root = string.match(base, "^(.*/)WIDGETS/[^/]+/$") or base
-    return root .. "AEROGRID/models/" .. id .. ".yaml"
+    return root(widgetPath) .. "models/" .. id .. ".yaml"
+end
+
+--- The model's debrief folder, which holds one folder per dashboard layout.
+function sidecar.debriefPath(widgetPath, id)
+    if not sidecar.validId(id) then
+        return nil, "Invalid model settings ID"
+    end
+    return root(widgetPath) .. "debriefs/" .. id
 end
 
 local function generate(env)
@@ -43,6 +54,17 @@ function sidecar.new(widgetPath, env, writer, operations)
             return nil, "CH32 output unavailable; reload Model settings"
         end
         return output.name, output
+    end
+    function backend:debriefId()
+        local id, message = name()
+        if not id then
+            return "error", message
+        elseif id == "" then
+            return "none", "Save Model settings once to keep a debrief history for this model."
+        elseif not sidecar.validId(id) then
+            return "blocked", "Clear the CH32 name so Model settings can link this model."
+        end
+        return "owned", id
     end
     function backend:read(_, backup)
         local id, message = name()
@@ -94,7 +116,12 @@ function sidecar.new(widgetPath, env, writer, operations)
                     return false, "Invalid model settings ID"
                 end
                 local path = assert(sidecar.path(widgetPath, candidate))
-                if not operations.stat(path) and not operations.stat(path .. ".bak") and candidate ~= info.token then
+                if
+                    not operations.stat(path)
+                    and not operations.stat(path .. ".bak")
+                    and not operations.stat(assert(sidecar.debriefPath(widgetPath, candidate)))
+                    and candidate ~= info.token
+                then
                     id = candidate
                     break
                 end
@@ -141,9 +168,12 @@ function sidecar.new(widgetPath, env, writer, operations)
                 return false, "Cannot verify CH32 settings ID; reload and retry saving"
             end
         else
-            return self:check(info)
+            local ok, err = self:check(info)
+            if not ok then
+                return false, err
+            end
         end
-        return true
+        return true, id
     end
     return backend
 end

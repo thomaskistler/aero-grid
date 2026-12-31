@@ -32,6 +32,7 @@
 ---@field yaml table
 ---@field layoutValidator table
 ---@field layoutStore table
+---@field verifiedFile table? The script's shared verified_file module.
 ---@field panelHost table
 ---@field themeBuilder table
 ---@field primitives table
@@ -48,7 +49,7 @@
 ---@field errorLabel? any
 ---@field page any Container holding one generation of the dashboard.
 ---@field reloadState? "clear"|"rebuild"
----@field stage? "theme-read"|"theme-validate"|"read"|"tokenize"|"header"|"header-migrate"|"header-finalize"|"glass"|"services"|"panels"|"debrief"|"panel-migrate"|"panel-validate"|"panel-build"|"load-complete" Staged loader position.
+---@field stage? "theme-read"|"theme-validate"|"read"|"tokenize"|"header"|"header-migrate"|"header-finalize"|"debrief-validate"|"glass"|"services"|"panels"|"panel-migrate"|"panel-validate"|"panel-build"|"load-complete" Staged loader position.
 ---@field foreground? boolean Whether the latest callback was visible.
 ---@field firstRefreshUntil? integer Bounded foreground priority until a regular panel refresh.
 ---@field servicesModule? table Loaded lib/services.lua registry module.
@@ -74,7 +75,8 @@
 ---@field debriefPageModule? table Flight debrief setup page, loaded only on demand.
 ---@field debriefGenerated? boolean The document's debrief was derived from its panels, not loaded.
 ---@field derivedDebrief? table The derived debrief section, while it is the document's.
----@field debriefDeriving? table|boolean The load derives a debrief: true, then its loaded module.
+---@field debriefJob? table A debrief derivation in progress.
+---@field debriefDerivePending? table The debrief module, while a derivation outside a load runs.
 
 local WIDGET_PATH = "/WIDGETS/AeroGrid/"
 
@@ -189,10 +191,21 @@ local function loadYamlParser(base)
     return module
 end
 
+--- One verified_file copy for the whole script: theme registry, layout stores
+--- and model settings share it.
+local sharedVerifiedFile
+local verifiedFileChunk = type(loadScript) == "function" and loadScript(WIDGET_PATH .. "lib/verified_file.lua") or nil
+if verifiedFileChunk then
+    local ok, module = pcall(verifiedFileChunk)
+    if ok and type(module) == "table" then
+        sharedVerifiedFile = module
+    end
+end
+
 local themeRegistry
 local themeRegistryChunk = type(loadScript) == "function" and loadScript(WIDGET_PATH .. "lib/theme_registry.lua") or nil
 if themeRegistryChunk then
-    local ok, module = pcall(themeRegistryChunk)
+    local ok, module = pcall(themeRegistryChunk, sharedVerifiedFile)
     if ok and type(module) == "table" then
         themeRegistry = module
     end
@@ -323,6 +336,51 @@ local function loadModule(base, relative, ...)
     end
 
     return module
+end
+
+--- The archive modules, loaded once and shared by every dashboard. `codec()`
+--- loads the file format on first use.
+local function debriefArchive(host)
+    local factory = host.flightFactory
+    if factory.debriefArchive then
+        return factory.debriefArchive
+    end
+    local path, columns = host.path, host.chartColumns
+    local modules = {
+        archive = assert(loadModule(path, "lib/debrief_archive.lua")),
+        sidecar = assert(loadModule(path, "lib/model_settings_sidecar.lua", host.verifiedFile)),
+        verifiedFile = host.verifiedFile,
+    }
+    function modules.codec()
+        if not modules.file then
+            local view = assert(loadModule(path, "lib/debrief_view.lua"))
+            modules.file = assert(loadModule(path, "lib/debrief_file.lua", columns, view.range))
+        end
+        return modules.file
+    end
+    factory.debriefArchive = modules
+    return modules
+end
+
+local function submitDebrief(host, result)
+    local owner = host.flightFactory.broker
+    if not owner then
+        return { done = true, progress = 0, error = "Cannot identify the model for this flight." }
+    end
+    if not owner.debriefSaves then
+        local path = host.path
+        local ok, coordinator = pcall(function()
+            local modules = debriefArchive(host)
+            local saver =
+                assert(loadModule(path, "lib/debrief_save.lua", modules.archive, host.verifiedFile, modules.sidecar))
+            return saver.new(owner, path, modules.codec)
+        end)
+        if not ok then
+            return { done = true, progress = 0, error = tostring(coordinator) }
+        end
+        owner.debriefSaves = coordinator
+    end
+    return owner.debriefSaves:submit(host.layoutName, result)
 end
 
 local ERROR_LOG_LIMIT = 64
@@ -593,8 +651,14 @@ local function panelError(task, message)
     end
 end
 
+-- Slots the host spends dispatching one task turn and keeping its place.
+local TURN_OVERHEAD = 0.75
+-- Tasks the base allowance covers when enrolling.
+local FREE_ENROLMENTS = 12
+
 local function newScheduler(context, schedulerModule)
     local ok, scheduler = pcall(schedulerModule.new, {
+        overhead = TURN_OVERHEAD,
         fail = function(task, message)
             task.onError(task, message)
             addError(context, task.name .. ": " .. message)
@@ -801,6 +865,7 @@ local function advanceModelSettings(context)
                     return filename
                 end,
                 flightConfig = context.flightConfig,
+                verifiedFile = context.verifiedFile,
                 getOutput = context.serviceRuntime.env.getOutput,
             })
         end)
@@ -865,7 +930,9 @@ initialize = function(context)
         context.layoutValidator = runtimeModule("lib/layout.lua", function()
             return loadModule(path, "lib/debrief_config.lua")
         end)
-        context.layoutStore = runtimeModule("lib/layout_store.lua")
+        sharedVerifiedFile = sharedVerifiedFile or runtimeModule("lib/verified_file.lua")
+        context.verifiedFile = sharedVerifiedFile
+        context.layoutStore = runtimeModule("lib/layout_store.lua", sharedVerifiedFile)
         context.flightConfig = runtimeModule("lib/flight_config.lua")
         context.armedConfig = runtimeModule("lib/armed_service.lua")
         context.aeroMenuModule = runtimeModule("lib/aerogrid_menu.lua")
@@ -884,30 +951,58 @@ initialize = function(context)
                 host.flightFactory.broker:dropTasks()
             end
         end
+        --- Derive a debrief from the document's panels, one bounded step per
+        --- call; true once the document has it, or once deriving it failed,
+        --- which leaves this document without a debrief rather than stopping
+        --- the dashboard. Thresholds are read in the first step and a few
+        --- panels in each later one.
+        local function deriveStep(host, module, document)
+            local job = host.debriefJob
+            if not job or job.document ~= document then
+                local telemetry = host.serviceRuntime and host.serviceRuntime.byId.telemetry
+                local thresholds = telemetry and telemetry:thresholdMap()
+                host.debriefJob =
+                    { document = document, derivation = module.beginDerive(document.panels, nil, thresholds) }
+                return
+            end
+            return module.stepDerive(job.derivation)
+        end
+        context.deriveDebrief = function(host, module)
+            local document = host.document
+            local ok, section = pcall(deriveStep, host, module, document)
+            if ok and not section then
+                return false
+            end
+            host.debriefJob = nil
+            if not ok then
+                host.debriefDeriveFailed = document
+                addError(host, "debrief: " .. tostring(section))
+                return true
+            end
+            document.debrief = section
+            host.derivedDebrief = section
+            return true
+        end
         --- Hand the debrief recorder the layout's debrief and each tile's width.
         --- A layout that has never had a debrief gets one derived from its
         --- panels; it stays out of the file until the pilot edits it. The
         --- recorder is loaded on first use, so a dashboard without debrief
-        --- tiles spends no load step or heap on it.
-        context.deriveDebrief = function(host, module)
-            local document = host.document
-            local telemetry = host.serviceRuntime and host.serviceRuntime.byId.telemetry
-            local thresholds = telemetry and telemetry:thresholdMap()
-            document.debrief = module.fromPanels(document.panels, nil, thresholds)
-            host.derivedDebrief = document.debrief
-        end
+        --- tiles spends no load step or heap on it. A derivation outside a
+        --- load runs as a host task, which calls this again once it is done.
         context.configureDebrief = function(host)
             local registry = host.serviceRuntime
             if not registry then
                 return
             end
             local document = host.document
-            if document and document.debrief == nil then
+            if document and document.debrief == nil and host.debriefDeriveFailed ~= document then
                 local module = host.layoutValidator and host.layoutValidator.debrief()
                 if module then
-                    host.deriveDebrief(host, module)
+                    host.debriefDerivePending = module
+                    return
                 end
             end
+            host.debriefDerivePending = nil
             local section = document and document.debrief
             host.debriefGenerated = section ~= nil and section == host.derivedDebrief
             if not host.debriefGenerated then
@@ -921,7 +1016,9 @@ initialize = function(context)
                 local module, moduleError = loadModule(host.path, "lib/debrief_service.lua")
                 local ok, instance = false, moduleError
                 if module then
-                    ok, instance = pcall(module.new, registry.env, host.servicesModule, registry)
+                    ok, instance = pcall(module.new, registry.env, host.servicesModule, registry, function(result)
+                        return submitDebrief(host, result)
+                    end)
                 end
                 if not ok then
                     addError(host, "debrief: " .. tostring(instance))
@@ -1126,7 +1223,7 @@ local function optionsStep(task)
     context.flightFactory.revision = (context.flightFactory.revision or 0) + 1
     context.editorStash, context.openRequest, context.debrief = nil, nil, nil
     if context.editorUi then
-        context.editorUiModule.close(context, true)
+        context.editorUiModule.close(context)
         context.editorController.restorePreview(context)
         context.editorSession = nil
     end
@@ -1149,10 +1246,101 @@ local function translate(name)
 end
 
 --- The latest flight debrief, or nil.
-local function debriefResult(context)
+local function debriefRecorder(context)
     local runtime = context.serviceRuntime
-    local service = runtime and runtime.byId and runtime.byId.debrief
+    return runtime and runtime.byId and runtime.byId.debrief
+end
+
+local function debriefResult(context)
+    local service = debriefRecorder(context)
     return service and service:result() or nil
+end
+
+local function modelFilename()
+    local info = model and model.getInfo and model.getInfo()
+    return info and info.filename
+end
+
+--- Counts every time the recorder's latest debrief is replaced or cleared.
+local function debriefGeneration(context)
+    local service = debriefRecorder(context)
+    return service and service.generation or 0
+end
+
+--- The flight on the debrief bar: the last one opened from the history or
+--- stepped to, or nothing once dismissed, until the latest debrief is
+--- replaced or cleared, the recorder is recreated, or the model or layout
+--- changes. Otherwise the latest.
+local function debriefBarResult(context)
+    local bar = context.debriefBar
+    if
+        bar
+        and (
+            bar.service ~= debriefRecorder(context)
+            or bar.generation ~= debriefGeneration(context)
+            or bar.modelFilename ~= modelFilename()
+            or bar.layout ~= context.layoutName
+        )
+    then
+        context.debriefBar, bar = nil, nil
+    end
+    if bar then
+        return bar.result
+    end
+    return debriefResult(context)
+end
+
+--- Put `result` on the debrief bar; nil leaves no bar.
+local function setDebriefBar(context, result)
+    context.debriefBar = {
+        result = result,
+        service = debriefRecorder(context),
+        generation = debriefGeneration(context),
+        modelFilename = modelFilename(),
+        layout = context.layoutName,
+    }
+end
+
+--- The result the debrief view shows: a flight selected while browsing
+--- (nil while it loads), otherwise the flight on the bar.
+local function debriefTarget(context)
+    local selected = context.debriefSelected
+    if selected then
+        return selected.result
+    end
+    return debriefBarResult(context)
+end
+
+local function debriefProgress(context)
+    local state, service = context.debrief, debriefRecorder(context)
+    local selected = context.debriefSelected
+    if selected then
+        -- Loading the file is the first half, building its view the second.
+        if not selected.result then
+            return selected.progress
+        end
+        if state and state.result == selected.result then
+            local built = context.debriefModule.progress(state)
+            return built and 50 + built // 2
+        end
+        return 50
+    end
+    local progress = service and service.saveProgress and service:saveProgress()
+    if progress then
+        return progress
+    end
+    local result = debriefBarResult(context)
+    -- A saved latest debrief's view is the last quarter of preparing it.
+    local saved = result ~= nil and result.saveAttempted and result == debriefResult(context)
+    if state then
+        progress = context.debriefModule.progress(state)
+        if progress and saved then
+            return 75 + progress // 4
+        end
+        return progress
+    elseif saved and result and not result.released then
+        return 75
+    end
 end
 
 local function debriefShown(context)
@@ -1162,7 +1350,7 @@ end
 --- Whether the debrief view is fully built for the latest debrief.
 local function debriefReady(context)
     local state = context.debrief
-    return state ~= nil and state.result == debriefResult(context) and context.debriefModule.ready(state)
+    return state ~= nil and state.result == debriefTarget(context) and context.debriefModule.ready(state)
 end
 
 --- Keep the sheet's leading bar visible whenever a debrief is available.
@@ -1175,19 +1363,35 @@ local function debriefPillWanted(context)
         or context.modelSettingsUi
         or context.logViewer
         or context.locationDetails
-        or not context.debrief
-        or context.debrief.stale
-        or context.debrief.result ~= debriefResult(context)
-        or context.debriefFailure == context.debrief.result
+        or context.debriefCleared
+        or context.debriefHistory and not context.debriefSelected
     then
         return nil
     end
-    return isFullScreen()
+    local state, result = context.debrief, debriefTarget(context)
+    if state then
+        if not state.stale and state.result == result and context.debriefFailure ~= result then
+            return isFullScreen()
+        end
+    elseif context.debriefSelected then
+        return isFullScreen()
+    else
+        local service = debriefRecorder(context)
+        if service and service.saveProgress and service:saveProgress() then
+            return isFullScreen()
+        elseif
+            result
+            and (result.saveAttempted or result ~= debriefResult(context))
+            and context.debriefFailure ~= result
+        then
+            return isFullScreen()
+        end
+    end
 end
 
 local function debriefPillStale(context)
     local pill = context.debriefPill
-    if not pill and not context.debrief then
+    if not pill and not context.debrief and not debriefRecorder(context) and not context.debriefSelected then
         return false
     end
     local wanted, zone = debriefPillWanted(context), context.zone
@@ -1199,21 +1403,16 @@ local function debriefPillStale(context)
         or pill.w ~= zone.w
         or pill.h ~= zone.h
         or pill.shown ~= debriefShown(context)
-        or pill.progress ~= context.debriefModule.progress(context.debrief)
+        or pill.progress ~= debriefProgress(context)
 end
 
 local function debriefFailed(context, message)
     if context.debriefModule then
         pcall(context.debriefModule.destroy, context)
     end
-    context.debriefFailure = context.debrief and context.debrief.result or debriefResult(context)
+    context.debriefFailure = context.debrief and context.debrief.result or debriefTarget(context)
     addError(context, "debrief: " .. tostring(message))
     showErrors(context)
-end
-
-local function modelFilename()
-    local info = model and model.getInfo and model.getInfo()
-    return info and info.filename
 end
 
 --- Record a request to open an overlay or the editor. It waits for its own
@@ -1233,9 +1432,9 @@ local function openStale(context, request, hidden, fullscreen)
         or not hidden and not fullscreen
         or context.modelSettingsUi ~= nil
         or request.kind ~= "model settings"
-            and (context.stage or context.reloadState or context.editorUi or context.logViewer or context.locationDetails or debriefShown(
+            and (context.stage or context.reloadState or context.editorUi or context.logViewer or context.locationDetails or context.debriefHistory or context.debriefBrowse or debriefShown(
                 context
-            ) or request.kind == "debrief" and not debriefResult(context))
+            ) or request.kind == "debrief" and not debriefTarget(context))
 end
 
 --- Offer an input event to panels until one consumes it.
@@ -1258,6 +1457,9 @@ local function handleEvent(context, widgetEvent, touchState)
     if debriefShown(context) then
         return context.debriefModule.handle(context, widgetEvent, touchState)
     end
+    if context.debriefHistory or context.debriefBrowse then
+        return context.debriefHistoryModule.handle(context, widgetEvent, touchState)
+    end
     if context.editorController.editorEntryHit(context, widgetEvent, touchState) then
         requestOpen(context, "editor")
         return true
@@ -1279,37 +1481,40 @@ local function handleEvent(context, widgetEvent, touchState)
             context.panelPress = context.gesture.cancel(context.panelPress)
             return true
         end
-        local touchState = tap
-        for _, entry in ipairs(context.panels) do
-            local logPanel = entry.placement.type == "host-diagnostics" and entry.settings.section == "log"
-            if not entry.failed and (entry.placement.type == "navigation" or logPanel) then
-                local rect = context.dashboardLoader.panelRect(context, entry.placement)
-                if
-                    rect
-                    and touchState.x >= rect.x
-                    and touchState.x < rect.x + rect.w
-                    and touchState.y >= rect.y
-                    and touchState.y < rect.y + rect.h
-                then
-                    if logPanel then
-                        requestOpen(context, "log")
-                        return true
-                    end
-                    if not entry.instance.feed or not entry.instance.feed.fix then
-                        return true
-                    end
-                    local view = entry.instance.feed
-                    requestOpen(context, "location", {
-                        accent = entry.settings.accent,
-                        view = {
-                            fix = view.fix,
-                            state = view.state,
-                            latitude = view.latitude,
-                            longitude = view.longitude,
-                        },
-                    })
+        local layout = context.document and context.document.grid
+        local col, row, colGap, rowGap
+        if layout then
+            col, row, colGap, rowGap = context.grid.cellAt(context.zone, tap.x, tap.y, layout.columns, layout.rows, 4)
+        end
+        -- Only navigation and log panels open anything, and panels never overlap.
+        for _, entry in ipairs(col and context.panels or {}) do
+            local placement = entry.placement
+            local logPanel = placement.type == "host-diagnostics" and entry.settings.section == "log"
+            if
+                (placement.type == "navigation" or logPanel)
+                and context.grid.covers(placement, col, row, colGap, rowGap)
+            then
+                if entry.failed then
+                    break
+                end
+                if logPanel then
+                    requestOpen(context, "log")
                     return true
                 end
+                if not entry.instance.feed or not entry.instance.feed.fix then
+                    return true
+                end
+                local view = entry.instance.feed
+                requestOpen(context, "location", {
+                    accent = entry.settings.accent,
+                    view = {
+                        fix = view.fix,
+                        state = view.state,
+                        latitude = view.latitude,
+                        longitude = view.longitude,
+                    },
+                })
+                return true
             end
         end
     end
@@ -1386,6 +1591,9 @@ local function editorWorkNeeded(state)
             or state.exitCommand
             or state.previewPending
             or state.previewRefresh
+            or state.renderPending
+            or state.geometryPending
+            or state.drag and state.drag.pending
         )
 end
 
@@ -1425,7 +1633,10 @@ local function panelsHeld(context, hidden)
         or context.appRebuild ~= nil
         or context.editorRestore ~= nil
         or editorWorkNeeded(context.editorUi)
-        or not hidden and (context.modelSettingsUi ~= nil or context.logViewer ~= nil or debriefShown(context))
+        or not hidden
+            and (context.modelSettingsUi ~= nil or context.logViewer ~= nil or context.debriefHistory ~= nil or context.debriefBrowse ~= nil or debriefShown(
+                context
+            ))
 end
 
 --- A session reset waits for a load or reload to finish, then runs before other host work.
@@ -1482,9 +1693,11 @@ local FIRST_PAINT_SLOTS = 4
 local function panelCosts(entry)
     local task = entry.refreshTask
     if task then
-        task.cost = instanceField(entry, "refreshCost")
-            or rawget(entry.module, "refreshCost")
-            or (entry.painted and 1 or FIRST_PAINT_SLOTS)
+        local cost = instanceField(entry, "refreshCost") or rawget(entry.module, "refreshCost") or 1
+        if not entry.painted and type(cost) == "number" and cost > 0 then
+            cost = math.max(cost, FIRST_PAINT_SLOTS)
+        end
+        task.cost = cost
         task.minCost = instanceField(entry, "refreshMinCost") or rawget(entry.module, "refreshMinCost")
         task.failed = entry.failed or task.failed
     end
@@ -1575,11 +1788,64 @@ local function panelTask(context, entry, field, event)
     return task
 end
 
+-- Work units (a task collected or enrolled) syncTasks spends per callback.
+local SYNC_BATCH = 48
+
+--- Collect the tasks for the `index`th source: the flight tasks first, then
+--- the services, then the live panels.
+local function collectTasks(context, sync, index, wanted)
+    local flightTask, flightTasks = sync.flight, sync.flightTasks
+    local flights = flightTask and #flightTasks + 1 or 0
+    if index <= flights then
+        local task = index == 1 and flightTask or flightTasks[index - 1]
+        if index == 1 and sync.owner.schedulers then
+            sync.owner.schedulers[context.scheduler] = true
+        end
+        if not task.failed then
+            wanted[#wanted + 1] = task
+        end
+        return
+    end
+    index = index - flights
+    local order = sync.order
+    if index <= #order then
+        local instance = order[index]
+        if not instance.failed then
+            wanted[#wanted + 1] = serviceTask(context, instance, context.serviceRuntime, context.servicesModule)
+        end
+        return
+    end
+    local entry = sync.panels[index - #order]
+    local module = entry.module
+    if entry.failed then
+        return
+    end
+    entry.dispatched = panelCosts
+    if not sync.hidden and type(rawget(module, "refresh")) == "function" then
+        local task = panelTask(context, entry, "refreshTask", "refresh")
+        task.due = entry.nextRefresh or 0
+        wanted[#wanted + 1] = task
+    end
+    if sync.hidden and type(rawget(module, "background")) == "function" then
+        wanted[#wanted + 1] = panelTask(context, entry, "backgroundTask", "background")
+    end
+    -- The panel host recosts tasks after each dispatch; new tasks and instances start here.
+    local tasks = (entry.refreshTask and 1 or 0) + (entry.backgroundTask and 2 or 0)
+    if entry.costedTasks ~= tasks or entry.costedInstance ~= entry.instance then
+        panelCosts(entry)
+        entry.costedTasks, entry.costedInstance = tasks, entry.instance
+    end
+end
+
 --- Enrol the flight tasks, the services and the live panels, keeping them
 --- enrolled until the dashboard changes: a new service registry or service,
---- a panel added, replaced or retired, the flight tasks rebuilt, or the
---- dashboard hidden or shown. Holds reach the tasks through their gates, and
---- each task moves itself to its next due tick.
+--- a panel added, replaced or retired, or the flight tasks rebuilt. Such a
+--- change withdraws every task and collects them again a batch per callback.
+--- Each visibility keeps its own collected set, so hiding or showing the
+--- dashboard only withdraws the other set's tasks and enrols this one again,
+--- resuming where the previous visit stopped so that no task waits on a prefix
+--- that every visit repeats. Holds withdraw held tasks the same way. Returns
+--- how many tasks it collected, enrolled or withdrew, 0 when nothing changed.
 ---@param context AeroGridContext
 local function syncTasks(context, hidden, flightTask, owner)
     local registry, support = context.serviceRuntime, context.servicesModule
@@ -1587,106 +1853,135 @@ local function syncTasks(context, hidden, flightTask, owner)
     local panels = context.panels or NONE
     local flightTasks = owner and owner:tasks() or NONE
     local servicesHeld, panelsHeld = context.serviceGate.on == true, context.panelGate.on == true
-    local sync = context.taskSync
+    local syncs, sync = context.taskSyncs, context.taskSync
     local scheduler = context.scheduler
+    local removed = 0
     if
-        not sync
+        not syncs
         or context.tasksDirty
-        or sync.order ~= order
-        or sync.services ~= #order
-        or sync.panels ~= panels
-        or sync.entries ~= #panels
-        or sync.hidden ~= hidden
-        or sync.flight ~= flightTask
-        or sync.flightTasks ~= flightTasks
+        or syncs.order ~= order
+        or syncs.services ~= #order
+        or syncs.panels ~= panels
+        or syncs.entries ~= #panels
+        or syncs.flight ~= flightTask
+        or syncs.flightTasks ~= flightTasks
     then
         context.tasksDirty = nil
-        sync = {
+        syncs = {
             order = order,
             services = #order,
             panels = panels,
             entries = #panels,
-            hidden = hidden,
             flight = flightTask,
             flightTasks = flightTasks,
         }
-        context.taskSync = sync
-        local wanted = {}
-        if flightTask then
-            wanted[1] = flightTask
-            for index = 1, #flightTasks do
-                if not flightTasks[index].failed then
-                    wanted[#wanted + 1] = flightTasks[index]
-                end
+        context.taskSyncs = syncs
+    end
+    hidden = hidden == true
+    local current = syncs[hidden]
+    if not current or current ~= sync then
+        if not current then
+            -- The few flight tasks and services are collected at once, and those
+            -- still wanted stay enrolled with their place in line, as serviceTask
+            -- wakes or retimes them; the panel tasks come back in batches.
+            local flights = flightTask and #flightTasks + 1 or 0
+            current = {
+                hidden = hidden,
+                flight = flightTask,
+                flightTasks = flightTasks,
+                order = order,
+                panels = panels,
+                owner = owner,
+                sources = flights + #order + #panels,
+                collected = flights + #order,
+                applied = 0,
+                reapply = 0,
+                cursor = 1,
+                wanted = {},
+                keep = {},
+            }
+            local wanted = current.wanted
+            for index = 1, current.collected do
+                collectTasks(context, current, index, wanted)
             end
-            if owner.schedulers then
-                owner.schedulers[scheduler] = true
+            for index = 1, #wanted do
+                current.keep[wanted[index]] = true
             end
+            syncs[hidden] = current
+        else
+            current.reapply = current.applied
         end
-        for index = 1, #order do
-            local instance = order[index]
-            if not instance.failed then
-                wanted[#wanted + 1] = serviceTask(context, instance, registry, support)
-            end
-        end
-        for index = 1, #panels do
-            local entry = panels[index]
-            local module = entry.module
-            if not entry.failed then
-                entry.dispatched = panelCosts
-                if not hidden and type(rawget(module, "refresh")) == "function" then
-                    local task = panelTask(context, entry, "refreshTask", "refresh")
-                    task.due = entry.nextRefresh or 0
-                    wanted[#wanted + 1] = task
-                end
-                if hidden and type(rawget(module, "background")) == "function" then
-                    wanted[#wanted + 1] = panelTask(context, entry, "backgroundTask", "background")
-                end
-                -- The panel host recosts tasks after each dispatch; new tasks and instances start here.
-                local tasks = (entry.refreshTask and 1 or 0) + (entry.backgroundTask and 2 or 0)
-                if entry.costedTasks ~= tasks or entry.costedInstance ~= entry.instance then
-                    panelCosts(entry)
-                    entry.costedTasks, entry.costedInstance = tasks, entry.instance
-                end
-            end
-        end
-        local keep = {}
-        for index = 1, #wanted do
-            keep[wanted[index]] = true
-        end
-        local enrolled = context.enrolledTasks or NONE
+        local enrolled, keep, drop = sync and sync.wanted or context.enrolledTasks or NONE, current.keep, {}
         for index = 1, #enrolled do
             if not keep[enrolled[index]] then
-                scheduler.remove(enrolled[index])
+                drop[enrolled[index]] = true
             end
         end
-        context.enrolledTasks = wanted
-    elseif sync.servicesHeld == servicesHeld and sync.panelsHeld == panelsHeld then
-        return
+        removed = scheduler.withdraw(drop)
+        sync = current
+        context.taskSync, context.enrolledTasks = sync, nil
+    elseif sync.servicesHeld ~= servicesHeld or sync.panelsHeld ~= panelsHeld then
+        -- Held work leaves the list at once, so idle callbacks never pass
+        -- over it; work a hold released comes back a batch per callback.
+        local serviceGate, panelGate, drop = context.serviceGate, context.panelGate, {}
+        for index = 1, sync.applied do
+            local task = sync.wanted[index]
+            local gate = task.hold
+            if gate == serviceGate and servicesHeld or gate == panelGate and panelsHeld then
+                drop[task] = true
+            end
+        end
+        removed = scheduler.withdraw(drop)
+        sync.reapply = sync.applied
+    elseif sync.applied == #sync.wanted and sync.collected == sync.sources and sync.reapply == 0 then
+        return 0
     end
-    -- Held work leaves the list, so idle callbacks never pass over it; a
-    -- hold that comes or goes only moves the tasks behind its gate.
     sync.servicesHeld, sync.panelsHeld = servicesHeld, panelsHeld
     local serviceGate, panelGate = context.serviceGate, context.panelGate
-    local wanted = context.enrolledTasks
-    for index = 1, #wanted do
-        local task = wanted[index]
-        local gate = task.hold
-        if gate == serviceGate and servicesHeld or gate == panelGate and panelsHeld then
-            scheduler.remove(task)
-        elseif not scheduler.has(task) then
-            if task.event == "refresh" then
-                task.due = task.owner.nextRefresh or 0
+    local wanted, work = sync.wanted, 0
+    while work < SYNC_BATCH do
+        local task
+        if sync.applied < #wanted then
+            sync.applied = sync.applied + 1
+            task = wanted[sync.applied]
+        elseif sync.collected < sync.sources then
+            sync.collected = sync.collected + 1
+            local before = #wanted
+            collectTasks(context, sync, sync.collected, wanted)
+            for index = before + 1, #wanted do
+                sync.keep[wanted[index]] = true
             end
-            scheduler.add(task)
+        elseif sync.reapply > 0 then
+            -- Tasks a previous visit enrolled, taken in turn from where that
+            -- visit stopped.
+            sync.reapply = sync.reapply - 1
+            local cursor = sync.cursor > sync.applied and 1 or sync.cursor
+            task, sync.cursor = wanted[cursor], cursor + 1
+        else
+            break
         end
+        if task then
+            local gate = task.hold
+            local held = gate == serviceGate and servicesHeld or gate == panelGate and panelsHeld
+            if not held and not scheduler.has(task) then
+                if task.event == "refresh" then
+                    task.due = task.owner.nextRefresh or 0
+                end
+                scheduler.add(task)
+            end
+        end
+        work = work + 1
     end
+    return work + removed
 end
 
 --- Run the enrolled tasks in order of due tick, then show any failure.
-local function runTasks(context, hidden)
+--- Enrolling or withdrawing a task beyond the first few costs about half a
+--- slot, taken from this callback.
+local function runTasks(context, hidden, enrolled)
     local scheduler = context.scheduler
-    scheduler.run(getTime(), scheduler.budget.capacity, hidden or false)
+    local capacity = scheduler.budget.capacity - math.max(enrolled - FREE_ENROLMENTS + 1, 0) // 2
+    scheduler.run(getTime(), capacity > 0 and capacity or 0, hidden or false)
     context.remainingSlots = scheduler.remaining
     if context.schedulerFailed then
         context.schedulerFailed = nil
@@ -1740,6 +2035,7 @@ local function pumpFlight(task, now, granted)
                     return owner:identity()
                 end,
                 flightConfig = context.flightConfig,
+                verifiedFile = context.verifiedFile,
                 armedConfig = owner.modules.armed,
                 getOutput = owner.env.getOutput,
                 setOutput = owner.env.setOutput,
@@ -1762,7 +2058,10 @@ local function pumpFlight(task, now, granted)
             document, info = owner.store:load(filename)
         end
         if document then
-            owner:setDocument(document)
+            owner:setDocument(
+                document,
+                type(info) == "table" and not info.foreign and not info.missing and info.token or nil
+            )
             owner.settingsAdoption = type(info) == "table" and info.foreign and { document = document, info = info }
                 or nil
             if type(info) == "table" and info.blocked then
@@ -1785,7 +2084,7 @@ local function pumpFlight(task, now, granted)
         local saved, result = owner.store:adopt(filename, adoption.document, adoption.info)
         if saved then
             owner.settingsAdoption = nil
-            owner:setDocument(result)
+            owner:setDocument(result, owner.store.committedId)
         else
             owner.settingsAdoption = nil
             owner.settingsError = "Cannot link model settings: " .. tostring(result)
@@ -1883,13 +2182,13 @@ local function openModelSettings(context)
         end
         context.modelSettingsUiModule = module
     end
-    local latest, loadError = owner.store:load(owner.filename)
+    local latest, info = owner.store:load(owner.filename)
     if not latest then
-        addError(context, "Model settings: " .. tostring(loadError))
+        addError(context, "Model settings: " .. tostring(info))
         showErrors(context)
         return
     end
-    owner:setDocument(latest)
+    owner:setDocument(latest, type(info) == "table" and not info.foreign and not info.missing and info.token or nil)
     local document = {
         modelFilename = owner.filename,
         revision = owner.document and owner.document.revision or 0,
@@ -1904,7 +2203,7 @@ local function openModelSettings(context)
     local suspended = context.editorUi ~= nil
     if suspended then
         context.editorStash = context.editorSession
-        context.editorUiModule.close(context, false)
+        context.editorUiModule.close(context)
         context.editorController.restorePreview(context)
         context.editorSession = nil
     end
@@ -1951,7 +2250,7 @@ local function openModelSettings(context)
         end,
         saved = function(saved)
             owner.settingsAdoption = nil
-            owner:setDocument(saved)
+            owner:setDocument(saved, owner.store.committedId)
         end,
         error = function(message)
             addError(context, "Model settings: " .. message)
@@ -2008,14 +2307,22 @@ local function prepareAeroMenu(context)
             debrief = function()
                 requestOpen(context, "editor", { debrief = true })
             end,
+            debriefHistory = function()
+                requestOpen(context, "history")
+            end,
             modal = function()
                 return context.modelSettingsUi ~= nil
                     or context.locationDetails ~= nil
                     or context.logViewer ~= nil
+                    or context.debriefHistory ~= nil
+                    or context.debriefBrowse ~= nil
                     or debriefShown(context)
             end,
             editing = function()
                 return context.editorUi ~= nil
+            end,
+            gridSize = function()
+                return context.editorUiModule.openGridSize(context)
             end,
         }
     end
@@ -2194,11 +2501,26 @@ local function route(context, hidden, fullscreen, start)
         viewer.closing = true
         return "log viewer"
     end
+    local history = context.debriefHistory or context.debriefBrowse
+    if
+        history
+        and (
+            history.closing
+            or not fullscreen
+            or context.reloadState
+            or history.width ~= zone.w
+            or history.height ~= zone.h
+            or context.debriefHistoryModule.stale(context, history)
+        )
+    then
+        history.closing = true
+        return "history"
+    end
     local debrief = context.debrief
     if debrief then
         if
             debrief.stale
-            or debrief.result ~= debriefResult(context)
+            or debrief.result ~= debriefTarget(context)
             or debrief.document ~= context.document
             or debrief.width ~= zone.w
             or debrief.height ~= zone.h
@@ -2210,7 +2532,6 @@ local function route(context, hidden, fullscreen, start)
             return "debrief"
         end
     end
-
     -- Leaving fullscreen neither saves nor discards. Editor boxes built in
     -- fullscreen would swallow the long press in App mode, so the editor is
     -- torn down and a changed draft is set aside until fullscreen returns.
@@ -2251,16 +2572,19 @@ local function route(context, hidden, fullscreen, start)
     end
 
     if not fullscreen then
-        context.editorPress = nil
+        context.editorPress, context.debriefHold = nil, nil
     end
     if viewer and viewer.prepareIndex then
         return "log viewer"
+    end
+    if history and context.debriefHistoryModule.busy(context) then
+        return "history"
     end
     local request = context.openRequest
     if request then
         return request.kind == "editor" and "enter" or "open"
     end
-    if viewer or debrief and debrief.shown then
+    if viewer or history or debrief and debrief.shown then
         return nil
     end
 
@@ -2326,6 +2650,29 @@ local function hintStep(task)
     task.host.dashboardLifecycle.updateEmptyHint(task.host)
 end
 
+local function deriveReady(task)
+    local context = task.host
+    return context.debriefDerivePending ~= nil and not context.stage and not context.reloadState
+end
+
+local function deriveStep(task)
+    local context = task.host
+    local module = context.debriefDerivePending
+    -- The recorder is configured in a turn of its own once the tiles are in.
+    if context.debriefDerived ~= context.document then
+        if context.deriveDebrief(context, module) then
+            context.debriefDerived = context.document
+        end
+        return
+    end
+    context.debriefDerived = nil
+    context.configureDebrief(context)
+    if context.debriefDeriveFailed == context.document then
+        ensureShell(context)
+        showErrors(context)
+    end
+end
+
 --- Foreground work without a scheduler: only a failed runtime's error page.
 local function advanceForeground(context)
     if context.runtimeFailed then
@@ -2361,6 +2708,8 @@ local function menuWorkNeeded(context, fullscreen)
     local modal = context.modelSettingsUi ~= nil
         or context.locationDetails ~= nil
         or context.logViewer ~= nil
+        or context.debriefHistory ~= nil
+        or context.debriefBrowse ~= nil
         or debriefShown(context)
         or editor ~= nil
     return context.theme
@@ -2447,11 +2796,13 @@ local function editorCost(context)
         and not state.saving
     then
         local capacity = context.scheduler.budget.slots
-        if state.drawerBuild then
+        if state.drag and state.drag.pending then
+            return math.min(20, capacity)
+        elseif state.drawerBuild then
             -- Finalization also renders the editor; only individual rows are
             -- cheap. The debrief page has no editor to render.
             return context.settingsUiModule.cost(state.drawerView, capacity, state.debrief and 4 or capacity)
-        elseif state.buildStage and state.buildStage <= 9 then
+        elseif state.buildStage and not state.resetGrid and state.buildStage <= (state.buildLimit or 9) then
             return math.min(12, capacity)
         end
     end
@@ -2470,16 +2821,44 @@ local function editorContinues(state)
         and not state.drawerPending
 end
 
+--- Whether a still press, started at its arrival time, has become a long press.
+local function longPressed(context, press, now)
+    return press ~= nil and (now or getTime()) - press.started >= context.gesture.LONG_PRESS
+end
+
 --- Queued input, or a held long press, that the input task has yet to handle.
 local function inputWaiting(context, hidden)
     return not hidden
-        and (context.inputPending or context.editorPress and getTime() - context.editorPress.started >= 60)
+        and (
+            context.inputPending
+            or longPressed(context, context.editorPress)
+            or longPressed(context, context.debriefHold)
+        )
+end
+
+--- Close the debrief and take its flight off the bar, without asking. An
+--- unsaved flight is gone; a saved one stays in the Debrief history.
+local function dismissDebrief(context)
+    context.debriefDismiss, context.debriefHold = nil, nil
+    local history = context.debriefHistoryModule
+    if history and history.state(context) then
+        history.close(context)
+    elseif debriefShown(context) then
+        context.debriefModule.hide(context)
+    end
+    local service = debriefRecorder(context)
+    if service and service.dismiss then
+        service:dismiss()
+    end
+    setDebriefBar(context, nil)
 end
 
 local function inputReady(task, _, hidden)
     local context = task.host
     -- Settings record a close request; debrief input only moves existing objects.
-    task.cost = context.modelSettingsUi and 1 or debriefShown(context) and 4 or context.scheduler.budget.slots
+    task.cost = context.modelSettingsUi and 1
+        or (debriefShown(context) or context.debriefHistory or context.debriefBrowse) and 4
+        or context.scheduler.budget.slots
     return inputWaiting(context, hidden)
         and isFullScreen()
         and (context.modelSettingsUi or not context.stage and not context.reloadState)
@@ -2496,10 +2875,40 @@ local function inputStep(task)
     end
     if context.aeroMenuModule and context.aeroMenuModule.handle(context, widgetEvent, touchState) then
         context.editorPress = nil
+        -- The menu took this press's tap; its trailing TAP must not reach panels.
+        context.touchTapHandled = true
         return
     end
+    -- A hold ends with the view or flight it started on.
+    local hold, sheet = context.debriefHold, context.debrief
+    if hold and not (sheet == hold.view and sheet.shown and sheet.result == hold.result) then
+        context.debriefHold = nil
+    end
     -- Hold timing uses arrival time, not the deferred grant's time.
-    if not context.editorUi and not context.locationDetails and not context.logViewer and not debriefShown(context) then
+    if
+        context.debriefHold
+        and not (context.inputQueue and #context.inputQueue > 1)
+        and longPressed(context, context.debriefHold, context.inputTime)
+    then
+        context.debriefDismiss = true
+    end
+    if context.debriefDismiss then
+        dismissDebrief(context)
+        if context.debrief then
+            -- The release that ends the long press is no tap.
+            context.debrief.press = context.gesture.cancel(context.debrief.press)
+        end
+        context.touchTapHandled = true
+        return
+    end
+    if
+        not context.editorUi
+        and not context.locationDetails
+        and not context.logViewer
+        and not context.debriefHistory
+        and not context.debriefBrowse
+        and not debriefShown(context)
+    then
         if
             widgetEvent == _G.EVT_TOUCH_FIRST
             and context.editorController.editorEntryHit(context, widgetEvent, touchState, true)
@@ -2511,7 +2920,7 @@ local function inputStep(task)
         if
             context.editorPress
             and not (context.inputQueue and #context.inputQueue > 1)
-            and (context.inputTime or getTime()) - context.editorPress.started >= 60
+            and longPressed(context, context.editorPress, context.inputTime)
         then
             context.editorPress = nil
             requestOpen(context, "editor")
@@ -2529,6 +2938,9 @@ local function inputStep(task)
             context.touchTapHandled = true
         end
         handleEvent(context, widgetEvent, touchState)
+        if context.debriefDismiss then
+            dismissDebrief(context)
+        end
     end
 end
 
@@ -2557,7 +2969,16 @@ end
 
 local function debriefPillStep(task)
     local context = task.host
-    local ok, pillError = pcall(context.debriefModule.pill, context, debriefPillWanted(context))
+    if not context.debriefModule then
+        local loaded, message = loadModule(context.path, "lib/debrief_view.lua")
+        if not loaded then
+            debriefFailed(context, message)
+            return
+        end
+        context.debriefModule = loaded
+    end
+    local ok, pillError =
+        pcall(context.debriefModule.pill, context, debriefPillWanted(context), debriefProgress(context))
     if not ok then
         debriefFailed(context, pillError)
     end
@@ -2567,16 +2988,23 @@ end
 local DEBRIEF_SLOT_INSTRUCTIONS = 500
 -- Slots per debrief build step: one tile (about 10k instructions) or curves.
 local DEBRIEF_SLOTS = 20
+-- Slots per debrief derivation turn: a few panels' readings, or configuring
+-- the recorder once they are in.
+local DERIVE_SLOTS = 12
 -- Slots per pill update: a few measured texts and objects.
 local DEBRIEF_PILL_SLOTS = 8
 -- Slots per scroll bar fade step: an opacity change per segment.
 local DEBRIEF_BAR_SLOTS = 4
+-- Slots per step while browsing from an open debrief: listing or a few
+-- header reads, like a debrief save step.
+local HISTORY_SLOTS = 6
 
 --- Whether the latest debrief's view still has to be built. Building starts
 --- as soon as a debrief exists, so the view opens complete.
 local function debriefBuildDue(context)
-    local result, state = debriefResult(context), context.debrief
-    if not result or context.debriefFailure == result then
+    local result, state = debriefTarget(context), context.debrief
+    -- A released latest builds only after it's loaded again.
+    if not result or result.released or context.debriefFailure == result then
         return false
     end
     if not state then
@@ -2612,7 +3040,7 @@ local function debriefBuildStep(task, _, granted)
     local module = context.debriefModule
     local ok, buildError = pcall(function()
         if not context.debrief then
-            context.debrief = module.new(context, debriefResult(context))
+            context.debrief = module.new(context, debriefTarget(context))
         end
         module.advance(context, granted * DEBRIEF_SLOT_INSTRUCTIONS)
     end)
@@ -2628,6 +3056,20 @@ local OVERLAYS = {
     location = { "locationDetailsModule", "lib/location_details.lua", "location details" },
 }
 
+local function debriefHistory(context)
+    if not context.debriefHistoryModule then
+        local modules = debriefArchive(context)
+        modules.view = modules.view or assert(loadModule(context.path, "lib/debrief_view.lua"))
+        modules.modelFilename, modules.latest = modelFilename, debriefResult
+        modules.bar, modules.setBar, modules.generation = debriefBarResult, setDebriefBar, debriefGeneration
+        if not context.settingsUiModule then
+            context.settingsUiModule = assert(loadModule(context.path, "lib/settings_ui.lua"))
+        end
+        context.debriefHistoryModule = assert(loadModule(context.path, "lib/debrief_history.lua", modules))
+    end
+    return context.debriefHistoryModule
+end
+
 local function openOverlay(context, request)
     local kind = request.kind
     if kind == "model settings" then
@@ -2637,9 +3079,40 @@ local function openOverlay(context, request)
         end
         return
     elseif kind == "debrief" then
-        local ok, openError = pcall(context.debriefModule.open, context, debriefResult(context), request)
+        local result = debriefBarResult(context)
+        if result and result.released and not debriefReady(context) then
+            local reloading, reloadError = pcall(function()
+                debriefHistory(context).browse(context, result)
+            end)
+            if not reloading then
+                addError(context, "debrief history: " .. tostring(reloadError))
+                showErrors(context)
+            end
+            return
+        end
+        local ok, openError = pcall(context.debriefModule.open, context, result, request)
         if not ok then
             debriefFailed(context, openError)
+        elseif debriefShown(context) then
+            local browsing, browseError = pcall(function()
+                debriefHistory(context).browse(context, result)
+            end)
+            if not browsing then
+                addError(context, "debrief history: " .. tostring(browseError))
+                showErrors(context)
+            end
+        end
+        return
+    elseif kind == "history" then
+        local ok, openError = pcall(function()
+            debriefHistory(context).open(context)
+        end)
+        if not ok then
+            if context.debriefHistoryModule then
+                context.debriefHistoryModule.close(context)
+            end
+            addError(context, "debrief history: " .. tostring(openError))
+            showErrors(context)
         end
         return
     end
@@ -2679,9 +3152,9 @@ local LOAD_STAGE_COST = {
     ["read"] = 8,
     ["services"] = 8,
     ["header"] = 8,
-    ["header-finalize"] = 8,
+    ["header-finalize"] = 12,
+    ["debrief-validate"] = 8,
     ["panels"] = 8,
-    ["debrief"] = 12,
     ["load-complete"] = 8,
     ["tokenize"] = 12,
     ["theme-validate"] = 16,
@@ -2751,6 +3224,15 @@ local function hostReady(task, _, hidden)
             task.cost = 1
             return true
         end
+    elseif kind == "history" then
+        -- Panels are held while the dialog fills or a flight decodes, so
+        -- those steps are as large as building the debrief view.
+        local selected = context.debriefSelected
+        local decoding = selected and selected.decoder
+        local history = context.debriefHistoryModule.state(context)
+        local large = decoding or context.debriefHistory ~= nil
+        task.cost = history.closing and 1 or math.min(large and DEBRIEF_SLOTS or HISTORY_SLOTS, slots)
+        return true
     elseif kind == "debrief" or kind == "location" then
         task.cost = 1
         return kind == "location" or not context.stage
@@ -2759,7 +3241,8 @@ local function hostReady(task, _, hidden)
         local broker = context.flightFactory and context.flightFactory.broker
         return context.editorUi ~= nil or broker ~= nil and broker.document ~= nil
     elseif kind == "open" then
-        if context.openRequest.kind == "debrief" and not debriefReady(context) then
+        local target = debriefTarget(context)
+        if context.openRequest.kind == "debrief" and not debriefReady(context) and not (target and target.released) then
             return false
         end
     elseif kind ~= "enter" and kind ~= "reflow" and kind ~= "app rebuild" then
@@ -2795,6 +3278,19 @@ local function hostWork(task, _, _, hidden)
         return
     elseif kind == "location" then
         context.locationDetailsModule.close(context)
+        return
+    elseif kind == "history" then
+        local module = context.debriefHistoryModule
+        if module.state(context).closing then
+            module.close(context)
+        else
+            local ok, historyError = pcall(module.advance, context, task.cost * DEBRIEF_SLOT_INSTRUCTIONS - 300)
+            if not ok then
+                module.close(context)
+                addError(context, "debrief history: " .. tostring(historyError))
+                showErrors(context)
+            end
+        end
         return
     elseif kind == "open" then
         local request = context.openRequest
@@ -2850,8 +3346,8 @@ local function hostWork(task, _, _, hidden)
     else
         local state, session = context.editorUi, context.editorSession
         if state then
-            local keep = kind == "suspend" or session and session.dirty and not state.buildStage
-            context.editorUiModule.close(context, false)
+            local keep = kind == "suspend" or session and session.dirty and not session.copying
+            context.editorUiModule.close(context)
             context.editorController.restorePreview(context)
             context.editorSession = nil
             context.editorStash = keep and session or nil
@@ -2930,6 +3426,7 @@ local HOST_TASKS = {
     hostTask = { "host", hostReady, hostWork },
     debriefBuildTask = { "debrief build", debriefBuildReady, debriefBuildStep, DEBRIEF_SLOTS, true },
     hintTask = { "empty hint", hintReady, hintStep, nil, true },
+    deriveTask = { "debrief derive", deriveReady, deriveStep, DERIVE_SLOTS, true },
     debriefBarTask = { "debrief scroll bar", debriefBarReady, debriefBarStep, DEBRIEF_BAR_SLOTS, true },
     debriefPillTask = { "debrief pill", debriefPillReady, debriefPillStep, DEBRIEF_PILL_SLOTS, true },
 }
@@ -2974,7 +3471,7 @@ local function enrolHost(context, now, hidden)
     if context.menuDue then
         wanted = want(context, wanted, "menuTask", stamp)
     end
-    if context.inputPending or context.editorPress then
+    if context.inputPending or context.editorPress or context.debriefHold then
         wanted = want(context, wanted, "inputTask", stamp)
     end
     if kind then
@@ -2984,6 +3481,9 @@ local function enrolHost(context, now, hidden)
     end
     if debriefBuildDue(context) then
         wanted = want(context, wanted, "debriefBuildTask", stamp)
+    end
+    if context.debriefDerivePending then
+        wanted = want(context, wanted, "deriveTask", stamp)
     end
     if not hidden and emptyHintStale(context) then
         wanted = want(context, wanted, "hintTask", stamp)
@@ -3008,12 +3508,16 @@ end
 
 local function runCallback(context, hidden, widgetEvent, touchState)
     context.foreground = not hidden
+    -- EdgeTX finishes clearing native children between callbacks.
+    if context.editorScreen then
+        context.editorScreen.clearing = nil
+    end
     if context.initializing then
         if not hidden then
             event(context, widgetEvent, touchState)
         end
         context.scheduler.add(context.initializationTask)
-        runTasks(context, hidden)
+        runTasks(context, hidden, 0)
         context.scheduler.remove(context.initializationTask)
         return
     end
@@ -3064,9 +3568,9 @@ local function runCallback(context, hidden, widgetEvent, touchState)
         end
         flightCost(flightTask)
     end
-    syncTasks(context, hidden, flightTask, owner)
+    local enrolled = syncTasks(context, hidden, flightTask, owner)
     enrolHost(context, getTime(), hidden)
-    runTasks(context, hidden)
+    runTasks(context, hidden, enrolled)
     if not hidden and context.inputQueue and context.inputHandled then
         table.remove(context.inputQueue, 1)
         if #context.inputQueue == 0 then

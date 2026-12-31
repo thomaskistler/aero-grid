@@ -288,7 +288,7 @@ persisted = assert(owner.store:load(owner.filename))
 assert(persisted.revision == 5 and persisted.flight.minMotorPercent == 26, "Back retains saved model changes")
 assert(not persisted.flight.smartDetection and not owner.smartRuntime)
 assert(second.document.panels[1] == nil, "model changes must not save the layout draft")
-second.editorUiModule.close(second, false)
+second.editorUiModule.close(second)
 second.editorSession = nil
 second.editorController.restorePreview(second)
 

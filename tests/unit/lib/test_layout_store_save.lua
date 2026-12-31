@@ -152,9 +152,13 @@ local function testStagedSaveMigratesLegacyBattery()
             assert(not done and state.header.version == 5, "third header step runs in its own save cycle")
         elseif calls == 6 then
             assert(not done and state.pendingPanel.type == "rx-battery", "one panel step runs in one save cycle")
+        elseif calls == 9 then
+            assert(not done and state.panelText and not state.parsedPanel, "a panel is encoded in its own cycle")
+        elseif calls == 10 then
+            assert(not done and state.parsedPanel and next(files) == nil, "and parsed in another")
         end
     until done
-    assert(calls == 10, "staged legacy save should use separate header, panel, validation and persistence cycles")
+    assert(calls == 12, "staged legacy save should use separate header, panel, validation and persistence cycles")
     assert(saved, saveError)
     local persisted = assert(yaml.parse(files[state.filename]))
     assert(persisted.version == 5)
@@ -178,7 +182,7 @@ local function testStagedSave()
         config = { future = { enabled = true } },
     }
     local state = layoutStore.startSave("/widget", "main", document, yaml, layout, grid, operations)
-    for _ = 1, 7 do
+    for _ = 1, 11 do
         local done = layoutStore.advanceSave(state)
         assert(not done and next(files) == nil, "staging must not write before validation finishes")
     end
@@ -194,7 +198,7 @@ local function testStagedSave()
     broken.version = 3
     broken.panels[2] = broken.panels[1]
     state = layoutStore.startSave("/widget", "main", broken, yaml, layout, grid, operations)
-    for _ = 1, 7 do
+    for _ = 1, 11 do
         done, saved, saveError = layoutStore.advanceSave(state)
         if done then
             break
@@ -215,6 +219,28 @@ local function stagedSave(name, document, operations)
     end
     assert(done, "save did not finish")
     return saved, saveError, state.filename
+end
+
+local function testLargeGridRoundTrip()
+    for _, size in ipairs({ 6, 8 }) do
+        local files, operations = memoryFiles()
+        local document = makeDocument("large grid")
+        document.version = layout.VERSION
+        document.grid = { columns = size, rows = size }
+        document.panels[1].col, document.panels[1].row = size - 1, size - 1
+        local saved, saveError, filename = stagedSave("large-grid", document, operations)
+        assert(saved, saveError)
+        local parsed = assert(yaml.parse(files[filename]))
+        local validated, errors = layout.validate(parsed, grid)
+        assert(validated and #errors == 0)
+        assert(validated.grid.columns == size and validated.grid.rows == size)
+        assert(validated.panels[1].col == size - 1 and validated.panels[1].row == size - 1)
+        local previousContent = files[filename]
+        document.grid = { columns = 4, rows = 4 }
+        saved, saveError = stagedSave("large-grid", document, operations)
+        assert(not saved and string.find(saveError, "exceeds grid", 1, true))
+        assert(files[filename] == previousContent, "failed smaller-grid save must preserve the layout")
+    end
 end
 
 local function testDebriefSaveBudget()
@@ -348,7 +374,19 @@ local function testRadioFileOperations()
     end
     saved, saveError = layoutStore.save("/widget", "radio", makeDocument("third"), yaml, layout, grid)
     assert(not saved and string.find(saveError, "filesystem error 7", 1, true))
+    -- A failed mkdir stops the save before the temporary file is opened.
+    local originalMkdir, open, opened = mkdir, operations.open, false
+    mkdir = function()
+        return 7
+    end
+    operations.open = function(name, mode)
+        opened = opened or string.find(name, "%.tmp$") ~= nil
+        return open(name, mode)
+    end
+    saved, saveError = layoutStore.save("/widget", "fresh", makeDocument("fresh"), yaml, layout, grid)
+    assert(not saved and string.find(saveError, "filesystem error 7", 1, true) and not opened)
     io, os, fstat, rename, del = originalIo, originalOs, originalStat, originalRename, originalDelete
+    mkdir, operations.open = originalMkdir, open
 end
 
 local function testTemporaryMismatch()
@@ -372,6 +410,7 @@ testFailedCommitLeavesBackup()
 testFutureVersionIsNotSaved()
 testExplicitSavePersistsMigratedBattery()
 testStagedSave()
+testLargeGridRoundTrip()
 testDebriefRoundTrip()
 testDebriefSaveBudget()
 testStagedSaveMigratesLegacyBattery()

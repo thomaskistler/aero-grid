@@ -198,6 +198,14 @@ local function place(self, bucket, kind, value, from, width)
     mark(self, slot)
 end
 
+function columns:restoreColumn(bucket, kind, width, low, high, from)
+    if kind ~= "empty" then
+        place(self, bucket, kind, low, from, width)
+        self.high[bucket + 1] = high or low
+        self.last = bucket + width - 1
+    end
+end
+
 --- Every touched pixel column has one kind: "data" (min, max, end and the
 --- incoming value it connects from), "hold" (the previous value carried across
 --- skipped columns), "missing" or "pause" (a gap before resumed data).
@@ -299,7 +307,7 @@ function columns:absorb(source, factor, through, allowance)
             end
             used = used + 100
         else
-            used = used + 8
+            used = used + 12
         end
         cursor = cursor + 1
     end

@@ -287,8 +287,13 @@ function layout.validateHeader(document)
     if not supportedVersion(sourceVersion) then
         return nil, { "unsupported layout version" }
     end
-    if type(document.grid) ~= "table" or document.grid.columns ~= 4 or document.grid.rows ~= 4 then
-        return nil, { "phase 1 requires a 4 x 4 grid" }
+    local dimensions = document.grid
+    if
+        type(dimensions) ~= "table"
+        or dimensions.columns ~= dimensions.rows
+        or (dimensions.columns ~= 4 and dimensions.columns ~= 6 and dimensions.columns ~= 8)
+    then
+        return nil, { "grid must be 4 x 4, 6 x 6, or 8 x 8" }
     end
 
     return normalized, errors, sourceVersion
@@ -376,17 +381,38 @@ end
 ---@return string[] errors
 ---@return string[] warnings
 function layout.validateDebrief(header)
+    local validation = layout.beginDebrief(header)
+    while not layout.stepDebrief(validation) do
+    end
+    return validation.errors, validation.warnings
+end
+
+--- Start validating a header's debrief section one tile per step.
+---@param header table
+function layout.beginDebrief(header)
     if header.debrief == nil then
-        return {}, {}
+        return { errors = {}, warnings = {} }
     end
     local module, loadError = layout.debrief()
     if not module then
         header.debrief = nil
-        return { "debrief: " .. tostring(loadError) }, {}
+        return { errors = { "debrief: " .. tostring(loadError) }, warnings = {} }
     end
-    local normalized, errors, warnings = module.validate(header.debrief)
-    header.debrief = normalized
-    return errors, warnings
+    return { header = header, module = module, job = module.beginValidate(header.debrief) }
+end
+
+--- Validate one tile. Returns true, errors and warnings once the header's
+--- section is normalized, or false while tiles remain.
+function layout.stepDebrief(validation)
+    if validation.module then
+        local done, normalized, errors, warnings = validation.module.stepValidate(validation.job)
+        if not done then
+            return false
+        end
+        validation.header.debrief, validation.module = normalized, nil
+        validation.errors, validation.warnings = errors, warnings
+    end
+    return true, validation.errors, validation.warnings
 end
 
 --- Validate one panel against the grid and the entries already accepted.
@@ -397,9 +423,10 @@ end
 ---@param grid table
 ---@param accepted table[] Panels already accepted.
 ---@param identifiers table<string, boolean> Ids already used.
+---@param dimensions? table Layout grid dimensions; defaults to 4 x 4.
 ---@return boolean valid
 ---@return string? error
-function layout.validatePanel(panel, index, grid, accepted, identifiers)
+function layout.validatePanel(panel, index, grid, accepted, identifiers, dimensions)
     local prefix = "panel " .. index .. ": "
 
     if type(panel) ~= "table" then
@@ -416,7 +443,8 @@ function layout.validatePanel(panel, index, grid, accepted, identifiers)
         return false, prefix .. "invalid type"
     end
 
-    local placementValid, placementError = grid.validatePlacement(panel, 4, 4)
+    local placementValid, placementError =
+        grid.validatePlacement(panel, dimensions and dimensions.columns, dimensions and dimensions.rows)
     if not placementValid then
         return false, prefix .. placementError
     end
@@ -457,7 +485,8 @@ function layout.validate(document, grid)
     local identifiers = {}
     for index, panel in ipairs(document.panels) do
         layout.migratePanel(panel, sourceVersion)
-        local valid, panelError = layout.validatePanel(panel, index, grid, normalized.panels, identifiers)
+        local valid, panelError =
+            layout.validatePanel(panel, index, grid, normalized.panels, identifiers, normalized.grid)
         if valid then
             identifiers[panel.id] = true
             normalized.panels[#normalized.panels + 1] = panel

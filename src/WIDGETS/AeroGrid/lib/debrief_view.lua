@@ -8,7 +8,9 @@
 local view = {
     TOP = 4,
     GUTTER = 4,
-    PAINT_COST = 250,
+    PAINT_COST = 100,
+    -- Fixed cost of one paintTraces call: series setup and its last line.
+    TRACE_CALL_COST = 200,
     SHADE_COST = 300,
     SCAN_COST = 15,
     LINES_COST = 4000,
@@ -36,9 +38,9 @@ local function durationText(host, ticks)
     return host.servicesModule.clockText(math.max(0, (ticks or 0) // 100))
 end
 
---- "Nov 17, 14:24", or nil when the radio clock looks unset.
+--- "Nov 17, 14:24", or nil without a start time.
 function view.dateText(started)
-    if type(started) ~= "table" or type(started.year) ~= "number" or started.year < 2024 then
+    if type(started) ~= "table" then
         return nil
     end
     local month = MONTHS[started.mon]
@@ -245,13 +247,16 @@ function view.new(host, result)
         reveal = 0,
         offset = 0,
         shown = false,
+        -- Whether the open bar's arrows have a flight to step to.
+        arrows = { older = false, newer = false },
     }
     local textHeight = host.themeBuilder.fontHeight(SMLSIZE)
         + host.themeBuilder.fontHeight(MIDSIZE)
         + host.themeBuilder.fontHeight(TINSIZE)
     local headerHeight = (zone.h + view.GUTTER) // 4 - view.GUTTER
+    local frame
     for _ = 1, 2 do
-        local frame = host.themeBuilder.frame(
+        frame = host.themeBuilder.frame(
             host.theme,
             { w = zone.w, h = headerHeight },
             { label = SMLSIZE, badge = SMLSIZE }
@@ -261,6 +266,22 @@ function view.new(host, result)
             break
         end
         headerHeight = required
+    end
+    if result.saveError then
+        local width = zone.w - frame.padRight - frame.pad
+        local measure = host.themeBuilder.measureText
+        local line, lines = "", {}
+        for word in string.gmatch("Not saved: " .. result.saveError, "%S+") do
+            local nextLine = line == "" and word or line .. " " .. word
+            if line ~= "" and measure(TINSIZE, nextLine) > width then
+                lines[#lines + 1], line = line, word
+            else
+                line = nextLine
+            end
+        end
+        lines[#lines + 1] = line
+        state.saveNotice = lines
+        headerHeight = headerHeight + #lines * host.themeBuilder.fontHeight(TINSIZE)
     end
     state.items, state.headerHeight, state.total = view.layout(result.tiles, zone, host.grid, headerHeight)
     state.stops = view.stops(state.items, barHeight)
@@ -323,9 +344,10 @@ local function buildHeader(host, state, parent)
     })
     local flight = type(result.flight) == "number" and string.format("FLIGHT %d", result.flight) or "FLIGHT"
     local flightText, flightFont = host.themeBuilder.fitHeading(flight, textWidth, MIDSIZE, SMLSIZE)
+    local flightY = y + fontHeight(SMLSIZE)
     host.primitives.label(box, theme, {
         x = x,
-        y = y + fontHeight(SMLSIZE),
+        y = flightY,
         w = textWidth,
         text = flightText,
         font = flightFont,
@@ -349,6 +371,43 @@ local function buildHeader(host, state, parent)
         font = TINSIZE,
         color = color.textMuted,
     })
+    if state.saveNotice then
+        local noticeWidth = w - frame.padRight - x
+        local rowHeight = fontHeight(TINSIZE)
+        local noticeY = y + fontHeight(SMLSIZE) + fontHeight(MIDSIZE)
+        for index, line in ipairs(state.saveNotice) do
+            host.primitives.label(box, theme, {
+                x = x,
+                y = noticeY + index * rowHeight,
+                w = noticeWidth,
+                text = measure(TINSIZE, line) <= noticeWidth and line
+                    or host.themeBuilder.fitHeading(line, noticeWidth, TINSIZE, TINSIZE),
+                font = TINSIZE,
+                color = color.amber,
+            })
+        end
+    end
+end
+
+-- Bar arrows: a disabled one is faint.
+local ARROW_OPACITY, ARROW_FAINT = 255, 90
+
+--- Enable the open bar's previous (older) and next (newer) arrows.
+function view.navigation(host, older, newer)
+    local arrows = host.debrief and host.debrief.arrows
+    if not arrows then
+        return
+    end
+    local ui = host.debriefPill and host.debriefPill.ui
+    for key, enabled in pairs({ older = older, newer = newer }) do
+        if arrows[key] ~= enabled then
+            arrows[key] = enabled
+            local line = ui and ui[key]
+            if line then
+                line:set({ opacity = enabled and ARROW_OPACITY or ARROW_FAINT })
+            end
+        end
+    end
 end
 
 --- One segment per scroll stop, in a box above the scrolling sheet. They stay
@@ -652,13 +711,26 @@ local function buildLines(host, item)
     local tile, area, box = item.tile, item.area, item.box
     local series, consumers = {}, {}
     for index, entry in ipairs(tile.series) do
-        local low, high = view.range(entry.config, entry.columns)
+        local low, high
+        if entry.axis then
+            low, high = 0, 65535
+        else
+            low, high = view.range(entry.config, entry.columns)
+        end
         local spec = entry.thresholds
         if spec then
-            for _, mark in ipairs({ { spec.warning, color.amber }, { spec.critical, color.critical } }) do
+            for _, mark in ipairs({
+                { spec.warning, color.amber, spec.warningPosition },
+                { spec.critical, color.critical, spec.criticalPosition },
+            }) do
                 local value = mark[1]
-                if type(value) == "number" and value > low and value < high then
-                    local fraction = (value - low) / (high - low)
+                local fraction
+                if entry.axis then
+                    fraction = mark[3] and mark[3] / 65535
+                elseif type(value) == "number" and value > low and value < high then
+                    fraction = (value - low) / (high - low)
+                end
+                if fraction then
                     lvgl.hline(box, {
                         x = area.x,
                         y = area.y + area.h - (fraction * area.h + 0.5) // 1,
@@ -759,15 +831,19 @@ function view.advance(host, allowance)
             return
         end
     end
+    local complete = true
     for _, item in ipairs(state.items) do
-        if allowance < view.PAINT_COST then
+        if allowance < view.TRACE_CALL_COST + view.PAINT_COST then
             return
         end
         if not item.complete then
-            local painted, complete = item.renderer:paintSlots(allowance // view.PAINT_COST, 1, true)
-            allowance = allowance - painted * view.PAINT_COST
-            item.complete = complete
+            local painted, done = item.renderer:paintTraces((allowance - view.TRACE_CALL_COST) // view.PAINT_COST)
+            allowance = allowance - painted * view.PAINT_COST - view.TRACE_CALL_COST
+            item.complete, complete = done, complete and done
         end
+    end
+    if complete then
+        host.chartColumnsRenderer.releaseTraces()
     end
 end
 
@@ -884,6 +960,7 @@ function view.hide(host)
     local state = host.debrief
     state.shown, state.closing, state.press, state.reveal = false, nil, nil, 0
     state.dragY, state.dragged = nil, nil
+    host.debriefHold = nil
     if state.ui then
         apply(state)
     end
@@ -942,6 +1019,21 @@ local function step(host, state, direction)
     wake(host, state)
 end
 
+--- The bar arrow under a touch on the open bar: 1 older, -1 newer, false
+--- for a disabled arrow, nil off the arrows.
+local function arrowHit(host, state, touch)
+    local ui = host.debriefPill and host.debriefPill.ui
+    if not (ui and ui.stepping) then
+        return nil
+    end
+    local width = ui.arrowWidth
+    if touch.x < ui.x + width then
+        return state.arrows.older and 1 or false
+    elseif touch.x >= ui.x + ui.w - width then
+        return state.arrows.newer and -1 or false
+    end
+end
+
 function view.handle(host, event, touch)
     local state = host.debrief
     if not state or not state.shown then
@@ -954,8 +1046,18 @@ function view.handle(host, event, touch)
             state.press = host.gesture.track(nil, event, touch)
             state.dragY = type(touch) == "table" and touch.y or nil
             state.dragged = false
+            -- Holding the bar, off its arrows, dismisses it (see main.lua).
+            local point = state.press
+            host.debriefHold = point.x
+                    and view.barHit(host, point)
+                    and arrowHit(host, state, point) == nil
+                    and { started = host.inputTime or getTime(), view = state, result = state.result }
+                or nil
         elseif matches(event, "EVT_TOUCH_SLIDE") then
             state.press = host.gesture.track(state.press, event, touch)
+            if state.press and state.press.slid then
+                host.debriefHold = nil
+            end
             if not state.dragged and type(touch) == "table" then
                 local delta = type(touch.slideY) == "number" and touch.slideY
                     or type(state.dragY) == "number" and type(touch.y) == "number" and touch.y - state.dragY
@@ -964,18 +1066,35 @@ function view.handle(host, event, touch)
                 if direction then
                     state.dragged = true
                     state.press = host.gesture.cancel(state.press)
+                    host.debriefHold = nil
                     step(host, state, direction)
                 end
             end
         else
             local tap
             state.press, tap = host.gesture.track(state.press, event, touch)
+            local hold = host.debriefHold
+            if
+                hold
+                and hold.view == state
+                and hold.result == state.result
+                and (host.inputTime or getTime()) - hold.started >= host.gesture.LONG_PRESS
+            then
+                -- Released after the hold time before it was polled.
+                host.debriefDismiss, tap = true, nil
+            end
             if tap and view.barHit(host, tap) then
-                view.hide(host)
+                local direction = arrowHit(host, state, tap)
+                if direction then
+                    host.debriefHistoryModule.step(host, direction)
+                elseif direction == nil then
+                    view.hide(host)
+                end
             end
             if matches(event, "EVT_TOUCH_BREAK") or matches(event, "EVT_TOUCH_TAP") then
                 state.dragY, state.dragged = nil, nil
                 host.touchTapHandled = true
+                host.debriefHold = nil
             end
         end
     elseif matches(event, "EVT_ROT_LEFT") or matches(event, "EVT_VIRTUAL_PREV") then
@@ -987,7 +1106,7 @@ function view.handle(host, event, touch)
 end
 
 local PILL_TEXTS = {
-    open = { "DEBRIEF READY (TAP TO CLOSE)", "TAP TO CLOSE" },
+    open = { "DEBRIEF (TAP TO CLOSE, LONG-TAP TO DISMISS)", "TAP TO CLOSE, LONG-TAP TO DISMISS", "TAP TO CLOSE" },
     closed = { "DEBRIEF READY (TAP TO OPEN)", "TAP TO OPEN" },
     outside = { "DEBRIEF READY (LONG-PRESS, THEN TAP)", "DEBRIEF READY" },
 }
@@ -995,7 +1114,13 @@ local PILL_PAD = 4
 local PILL_TRACK_MIX = 55
 local PILL_LIGHT_TRACK_MIX = 90
 
---- Fit the bottom bar to the zone. Outside fullscreen, opening needs a long press.
+--- Width of each arrow's touch area at the ends of the open bar.
+local function arrowWidth(h)
+    return math.max(32, 2 * h)
+end
+
+--- Fit the bottom bar to the zone. Outside fullscreen, opening needs a long
+--- press; the open bar keeps room for its arrows.
 function view.pillFit(host, fullscreen, width, height, shown, progress)
     local themeBuilder = host.themeBuilder
     local h = themeBuilder.fontHeight(SMLSIZE) + 4
@@ -1003,12 +1128,15 @@ function view.pillFit(host, fullscreen, width, height, shown, progress)
         return nil
     end
     local texts = fullscreen and (shown and PILL_TEXTS.open or PILL_TEXTS.closed) or PILL_TEXTS.outside
+    local room = width
     if progress then
         texts = { "PREPARING DEBRIEF " .. progress .. "%", "PREPARING" }
+    elseif fullscreen and shown then
+        room = width - 2 * arrowWidth(h)
     end
     for _, text in ipairs(texts) do
         local w = themeBuilder.measureText(SMLSIZE, text) + 10 + 2 * PILL_PAD
-        if w <= width then
+        if w <= room then
             return text, width, h
         end
     end
@@ -1016,14 +1144,19 @@ function view.pillFit(host, fullscreen, width, height, shown, progress)
 end
 
 --- Keep the latest debrief discoverable in a full-width bottom bar.
-function view.pill(host, fullscreen)
+function view.pill(host, fullscreen, progress)
     local zone, layer, pill = host.zone, host.pillLayer, host.debriefPill
+    if not layer and fullscreen ~= nil and host.debriefViewport and not host.debriefCleared then
+        -- A released latest debrief keeps its bar after its view is gone.
+        layer = lvgl.box(host.debriefViewport, { x = 0, y = 0, w = 1, h = 1, scrollDir = 0 })
+        host.pillLayer = layer
+    end
     if not pill then
         pill = {}
         host.debriefPill = pill
     end
     local shown = host.debrief and host.debrief.shown or false
-    local progress = host.debrief and view.progress(host.debrief)
+    progress = progress or host.debrief and view.progress(host.debrief)
     pill.fullscreen, pill.w, pill.h, pill.shown, pill.progress = fullscreen, zone.w, zone.h, shown, progress
     local text, w, h
     if fullscreen ~= nil and layer then
@@ -1035,6 +1168,9 @@ function view.pill(host, fullscreen)
             lvgl.hide(host.debriefOverlay)
         end
         return
+    end
+    if not host.debrief or not host.debrief.ui then
+        host.debriefOverlay:set({ y = zone.h - h, h = h })
     end
     local ui = pill.ui
     if ui and ui.builtFullscreen and not fullscreen then
@@ -1074,6 +1210,23 @@ function view.pill(host, fullscreen)
         place(ui.meter, cap)
         place(ui.meterBottom, cap)
         place(ui.meterBody, body)
+        local arrows = host.debrief and host.debrief.arrows
+        local stepping = fullscreen and shown and not progress and arrows
+        for key, direction in pairs({ older = -1, newer = 1 }) do
+            local line = ui[key]
+            if stepping then
+                local middle = direction < 0 and ui.arrowWidth // 2 or w - ui.arrowWidth // 2
+                local inner, outer = middle - direction * 3, middle + direction * 3
+                line:set({
+                    pts = { { inner, h // 2 - 5 }, { outer, h // 2 }, { inner, h // 2 + 5 } },
+                    opacity = arrows[key] and ARROW_OPACITY or ARROW_FAINT,
+                })
+                lvgl.show(line)
+            else
+                lvgl.hide(line)
+            end
+        end
+        ui.stepping = stepping and true or nil
         if progress then
             lvgl.hide(ui.arrow)
         else
@@ -1137,6 +1290,14 @@ function view.pill(host, fullscreen)
             pts = { { 0, 0 }, { 0, 0 }, { 0, 0 } },
             color = textColor,
         })
+        ui.arrowWidth = arrowWidth(h)
+        for _, key in ipairs({ "older", "newer" }) do
+            ui[key] = lvgl.line(layer, {
+                pts = { { 0, 0 }, { 0, 0 }, { 0, 0 } },
+                color = textColor,
+                thickness = 2,
+            })
+        end
         ui.label = host.primitives.label(layer, host.theme, {
             x = 0,
             y = (h - host.themeBuilder.fontHeight(SMLSIZE)) // 2,
@@ -1147,7 +1308,14 @@ function view.pill(host, fullscreen)
         })
         pill.ui = ui
         paint()
-    elseif ui.text ~= text or ui.progress ~= progress or ui.x ~= x or ui.y ~= y or ui.w ~= w then
+    elseif
+        ui.text ~= text
+        or ui.progress ~= progress
+        or ui.x ~= x
+        or ui.y ~= y
+        or ui.w ~= w
+        or ui.stepping ~= (fullscreen and shown and not progress or nil)
+    then
         if ui.x ~= x or ui.y ~= y or ui.w ~= w then
             layer:set({ x = x, y = y, w = w, h = h })
             ui.fill:set({ w = w })
@@ -1163,16 +1331,23 @@ end
 function view.barHit(host, touch)
     local bar, state = host.debriefPill, host.debrief
     local ui = bar and bar.fullscreen == true and bar.ui
-    local y = state and state.travel - state.reveal - (state.shown and state.offset or 0) or 0
-    return ui
-        and state
-        and view.ready(state)
-        and type(touch.x) == "number"
-        and type(touch.y) == "number"
-        and touch.x >= ui.x
-        and touch.x < ui.x + ui.w
-        and touch.y >= y
-        and touch.y < y + state.barHeight
+    if not ui or type(touch.x) ~= "number" or type(touch.y) ~= "number" then
+        return false
+    end
+    local y, h
+    if state then
+        if not view.ready(state) then
+            return false
+        end
+        y, h = state.travel - state.reveal - (state.shown and state.offset or 0), state.barHeight
+    elseif not ui.progress then
+        -- A released latest debrief keeps a ready bar with no view behind it.
+        h = host.themeBuilder.fontHeight(SMLSIZE) + 4
+        y = host.zone.h - h
+    else
+        return false
+    end
+    return touch.x >= ui.x and touch.x < ui.x + ui.w and touch.y >= y and touch.y < y + h
 end
 
 --- Open the fully built view where it was last scrolled.

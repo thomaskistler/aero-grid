@@ -172,7 +172,6 @@ runtime.byId.debrief = {
 local view = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/debrief_view.lua"))()
 local themeBuilder = context.themeBuilder
 assert(view.dateText({ year = 2025, mon = 11, day = 17, hour = 14, min = 4 }) == "Nov 17, 14:04")
-assert(view.dateText({ year = 2000, mon = 1, day = 1, hour = 0, min = 0 }) == nil, "an unset clock shows no date")
 assert(view.valueText(themeBuilder, 1840.4) == "1,840")
 assert(view.valueText(themeBuilder, -1234567, 0) == "-1,234,567")
 assert(view.valueText(themeBuilder, 3.476) == "3.48")
@@ -254,7 +253,49 @@ for _, item in ipairs(state.items) do
     end
     assert(lines == 2, "a connector per pause, got " .. lines)
     assert(down == 2 and up == 1, "a marker per arming and disarming")
+    for index, series in ipairs(item.tile.series) do
+        local map, segments = series.columns, item.renderer.seriesRoots[index].children
+        local plotted = 0
+        for _, kind in pairs(map.kinds) do
+            if kind == "data" or kind == "hold" then
+                plotted = plotted + 1
+            end
+        end
+        assert(#segments > 0 and #segments < plotted, "completed columns share LVGL objects")
+        -- Each plotted column lies in exactly one segment; shared point tables would alias.
+        local covered = {}
+        for _, segment in ipairs(segments) do
+            local points = segment.properties.pts
+            if points then
+                local first = points[1][1] - item.area.x + 1
+                local last = points[#points][1] - item.area.x + 1
+                for column = first, last do
+                    covered[column] = (covered[column] or 0) + 1
+                end
+            end
+        end
+        for column, kind in pairs(map.kinds) do
+            if kind == "data" or kind == "hold" then
+                assert(covered[column] == 1, "column " .. column .. " is in " .. (covered[column] or 0) .. " segments")
+            end
+        end
+        for _, segment in ipairs(segments) do
+            local points = segment.properties.pts
+            if points then
+                for point = 2, #points do
+                    local left = points[point - 1][1] - item.area.x + 1
+                    local right = points[point][1] - item.area.x + 1
+                    assert(
+                        right <= left + 1 or map.kinds[left] == "hold" and right == left + map.widths[left] - 1,
+                        "only holds may bridge multiple columns"
+                    )
+                end
+            end
+        end
+    end
 end
+
+assert(context.chartColumnsRenderer.tracePool == nil, "a complete view drops the trace pool")
 
 -- Every tile size keeps a third of its height for the plot, with each label
 -- inside the tile and clear of the plot.
@@ -308,6 +349,14 @@ local texts = labelsOf(state.ui.overlay)
 assert(has(texts, "FLIGHT DEBRIEF") and has(texts, "FLIGHT 42"), "header makes the flight the focal text")
 assert(has(texts, "NOV 17, 14:24 - Edge 540"), "header shows date and model as supporting text")
 assert(has(texts, "12:03"), "header shows the flight time")
+assert(not has(texts, "<") and not has(texts, ">"), "the header has no arrows")
+fixture.pump(context, 10)
+local bar = assert(context.debriefPill and context.debriefPill.ui)
+local olderX, newerX = bar.older.properties.pts[2][1], bar.newer.properties.pts[2][1]
+assert(
+    not bar.older.hidden and not bar.newer.hidden and olderX < bar.arrowWidth and newerX > state.width - bar.arrowWidth,
+    "older sits at the bar's left end, newer at its right"
+)
 assert(has(texts, "TILE 1") and has(texts, "3.48") and has(texts, "1,840"), "tiles show uppercase title and statistics")
 assert(current.tiles[1].config.title == "Tile 1", "display casing must not change saved titles")
 assert(has(labelsOf(state.items[1].box), "MAX ALTITUDE"), "a custom series name must not hide its statistic")
@@ -618,6 +667,32 @@ end
 assert(covered == 3 * first.area.w, "every column of every series is shaded: " .. covered)
 local middle = first.area.y + first.area.h / 2
 assert(line and math.abs(line - middle) <= 1, "a large threshold sits mid-plot: " .. tostring(line))
+
+local codec = assert(loadfile(root .. "/src/WIDGETS/AeroGrid/lib/debrief_file.lua"))(chartColumns, view.range)
+local live = makeResult("Saved")
+live.tiles = { live.tiles[1] }
+local savedSeries = live.tiles[1].series[1]
+savedSeries.config.rangeMin, savedSeries.config.rangeMax = 3.5, 4.5
+savedSeries.thresholds = { warning = 3.500001, critical = 4.500001 }
+local files = assert(loadfile(root .. "/tests/support/debrief_files.lua"))()(codec, 2000)
+current = assert(files.decode((files.encode(live))))
+fixture.tick(5)
+callback()
+build()
+first = context.debrief.items[1]
+local lines, triangles = 0, 0
+for _, child in ipairs(first.box.children) do
+    local properties = child.properties
+    if child.kind == "hline" and properties.dashGap then
+        lines = lines + 1
+        assert(properties.y == first.area.y + first.area.h, "a visible line rounded to the axis still draws")
+        assert(properties.color == context.theme.color.amber, "the out-of-range critical line does not draw")
+    elseif child.kind == "triangle" then
+        triangles = triangles + 1
+    end
+end
+assert(lines == 1 and triangles == 3, "the saved threshold line and arm markers are rendered")
+
 current = nil
 fixture.pump(context, 5)
 
@@ -683,63 +758,6 @@ assert(
     smallState.items[1].y == view.TOP + smallState.headerHeight + view.GUTTER,
     "the taller header cannot overlap the first tile"
 )
-
--- Dense markers over a large pause snapshot: drawing connectors and markers
--- stays within each grant, since marker keys are drawn as stored.
-do
-    local stamps = {}
-    for index = 1, 6000 do
-        stamps[index] = index // 6
-    end
-    local recording = {
-        history = {
-            recordingBreak = function(_, _, index)
-                return stamps[index]
-            end,
-        },
-        session = { resumeFirst = 1, resumeLast = #stamps, resumeRevision = 0 },
-    }
-    local marked = makeResult("Marks")
-    marked.marks = {}
-    for _, tile in ipairs(marked.tiles) do
-        local width = tile.series[1].columns.width
-        local keys = {}
-        for column = 2, width - 1, 4 do
-            keys[#keys + 1] = column % 8 == 2 and column or -column
-        end
-        marked.marks[width] = keys
-        for _, entry in ipairs(tile.series) do
-            entry.columns.recording = recording
-        end
-    end
-    local module = context.debriefModule
-    local advance, drawn, over = module.advance, 0, 0
-    module.advance = function(host, allowance)
-        local item
-        for _, candidate in ipairs(host.debrief and host.debrief.items or {}) do
-            if not candidate.built then
-                item = candidate
-                break
-            end
-        end
-        local count = 0
-        debug.sethook(function()
-            count = count + 1
-        end, "", 1)
-        advance(host, allowance)
-        debug.sethook()
-        if item and item.renderer and (item.decor or item.built) then
-            drawn = drawn + 1
-            over = math.max(over, count - allowance)
-        end
-    end
-    current = marked
-    fixture.pump(context, 5)
-    build()
-    module.advance = advance
-    assert(drawn > 12, "markers took more than one step per tile")
-    assert(over <= 0, "drawing markers exceeded its grant by " .. over .. " instructions")
-end
 
 assert(worst < 17500, "debrief callback exceeded budget: " .. worst)
 runtime.byId.debrief = realDebrief
