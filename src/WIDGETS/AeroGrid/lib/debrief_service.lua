@@ -47,13 +47,20 @@ local function settled(history, session)
     return (start and not finish) and last - 1 or last
 end
 
---- The newest flight started before recording time `at`, and whether it was
---- still in progress then.
-local function before(history, session, at)
+--- The newest flight before an arming, and whether it was still in progress.
+--- Service-clock stamps distinguish boundaries on a paused recording tick.
+local function before(history, session, at, stamp)
     for index = session.flightLast, session.flightFirst, -1 do
-        local start, finish = history:flight(session, index)
-        if start and start < at then
-            return index, not finish or finish >= at
+        local start, finish, _, _, startedAt, header = history:flight(session, index)
+        local earlier = start and start < at
+        if startedAt and stamp then
+            earlier = startedAt < stamp
+        end
+        if earlier then
+            if header and stamp then
+                return index, header.observedAt >= stamp
+            end
+            return index, not finish or finish >= at, not finish
         end
     end
     return session.flightFirst - 1, false
@@ -147,22 +154,23 @@ function debrief.dateBefore(now, age)
     return { year = year, mon = month, day = day, hour = seconds // 3600, min = seconds % 3600 // 60 }
 end
 
---- Flight number, model name and start date for the debrief header. The date
---- counts back from the radio clock by the service-clock time since the
---- flight's start, which keeps running while recording pauses.
-local function header(self, now, startedAt)
-    local env, flight = self.env, self.runtime.byId.flight
-    local state = flight and flight.state and flight:state()
-    local info = env.getInfo and env.getInfo()
-    local date = env.getDateTime and env.getDateTime()
+--- Use only the broker's end snapshot, even if capture starts much later.
+--- Service-clock time includes recording pauses and completion grace.
+local function header(frozen)
+    if not frozen then
+        return {}
+    end
+    local startedAt = frozen.startedAt
     return {
-        flight = state and state.countAvailable and state.displayCount or nil,
-        model = type(info) == "table" and info.name or nil,
-        started = startedAt and debrief.dateBefore(date, math.max(0, now - startedAt) // 100) or nil,
+        identity = frozen.identity,
+        flight = frozen.flight,
+        model = frozen.model,
+        started = startedAt and debrief.dateBefore(frozen.date, math.max(0, frozen.observedAt - startedAt) // 100)
+            or nil,
     }
 end
 
-local function begin(self, index, start, finish, now, startedAt)
+local function begin(self, index, start, finish, frozen)
     local telemetry = self.runtime.byId.telemetry
     local widest = 1
     for _, width in ipairs(self.widths) do
@@ -186,7 +194,7 @@ local function begin(self, index, start, finish, now, startedAt)
         window = (finish - start) // scale + 1,
         thresholds = telemetry and telemetry:thresholdMap() or {},
         level = telemetry and telemetry.level,
-        header = header(self, now, startedAt),
+        header = header(frozen),
         -- Pauses and arm boundaries are collected before the series.
         phase = "pauses",
         stamps = {},
@@ -215,10 +223,10 @@ local function plot(self, job, width)
 end
 
 --- One unit of preparation: finding the flight's first pause or arm
---- boundary, reading a pause, building the plot of one tile width, or placing
---- one arm boundary in one width. Pauses inside the flight become flight
---- times. Arming and disarming strictly inside it become marker keys per plot
---- width with `columns.mark`, as on the Chart panel; tiles draw them as is.
+--- boundary, reading a pause, or building every distinct-width plot and
+--- placing all its arm markers. Pauses inside the flight become flight times.
+--- Arming and disarming strictly inside it become marker keys per plot width
+--- with `columns.mark`, as on the Chart panel; tiles draw them as is.
 local function prepare(self, job)
     local history, session, columns = self.history, job.session, self.runtime.chartColumns
     local phase = job.phase
@@ -231,7 +239,7 @@ local function prepare(self, job)
         -- The first boundary after the flight start.
         local low, high = job.low, job.high
         if low >= high then
-            job.cursor, job.phase, job.which = low, "arm", 1
+            job.cursor, job.phase = low, "arm"
             return
         end
         local middle = (low + high) // 2
@@ -256,41 +264,27 @@ local function prepare(self, job)
             session = { resumeFirst = 1, resumeLast = #job.stamps, resumeRevision = 0 },
         }
         job.phase, job.low, job.high = "arms", session.armFirst or 1, (session.armLast or 0) + 1
-        local projections, seen = {}, {}
-        for _, width in ipairs(self.widths) do
-            if not seen[width] then
-                seen[width] = true
-                projections[#projections + 1] = { width = width, pass = { marked = {}, markerColumns = {} } }
-            end
-        end
-        job.projections = projections
-        return
-    end
-    local projection = job.projections[job.which]
-    if not projection.store then
-        projection.store = plot(self, job, projection.width)
-        return
-    end
-    local at, armed = nil, nil
-    if index <= (session.armLast or 0) then
-        at, armed = history:armBoundary(session, index)
-    end
-    -- Recording time alone decides: a cycle while recording is paused at the
-    -- flight's start or end shares its time and is not marked.
-    if at and at < job.finish then
-        local pixel = projection.store:pixel((at - job.start) // job.scale, armed == false)
-        columns.mark(projection.pass, pixel, projection.width, armed, true)
-        job.which = job.which + 1
-        if job.which > #job.projections then
-            job.cursor, job.which = index + 1, 1
-        end
         return
     end
     local marks = {}
-    for _, done in ipairs(job.projections) do
-        marks[done.width] = done.pass.markerColumns
+    for _, width in ipairs(self.widths) do
+        if not marks[width] then
+            local store = plot(self, job, width)
+            local pass = { marked = {}, markerColumns = {} }
+            for boundary = index, session.armLast or 0 do
+                local at, armed = history:armBoundary(session, boundary)
+                -- Recording time alone decides: a cycle while recording is
+                -- paused at the flight's start or end is not marked.
+                if not at or at >= job.finish then
+                    break
+                end
+                local pixel = store:pixel((at - job.start) // job.scale, armed == false)
+                columns.mark(pass, pixel, width, armed, true)
+            end
+            marks[width] = pass.markerColumns
+        end
     end
-    job.phase, job.projections, job.marks = nil, nil, marks
+    job.phase, job.marks = nil, marks
 end
 
 --- Start the next series, or return nil when every series is done.
@@ -519,6 +513,7 @@ local function capture(self, slots, used)
                     duration = job.finish - job.start,
                     tiles = reported(job.tiles),
                     marks = job.marks,
+                    identity = header.identity,
                     flight = header.flight,
                     model = header.model,
                     started = header.started,
@@ -541,18 +536,25 @@ function debrief:update(now, slots)
     -- Arming with no flight in progress clears the debrief and skips flights
     -- that ended before; re-arming while a flight is ending continues it.
     local seen, arms = self.armSeen, session.armLast
+    local acknowledged = arms
     if seen and arms > seen then
         for index = math.max(seen + 1, session.armFirst), arms do
-            local at, value = history:armBoundary(session, index)
+            local at, value, stamp = history:armBoundary(session, index)
             if value then
-                local last, flying = before(history, session, at)
+                local last, flying, pending = before(history, session, at, stamp)
+                if pending then
+                    -- Telemetry can observe this arm before history drains
+                    -- the flight's end. Recheck it before capture can begin.
+                    acknowledged = index - 1
+                    break
+                end
                 if not flying then
                     self.latest, self.job, self.handled = nil, nil, math.max(self.handled, last)
                 end
             end
         end
     end
-    self.armSeen = arms
+    self.armSeen = acknowledged
     local job = self.job
     if job and job.index > session.flightLast then
         self.job, job = nil, nil
@@ -565,7 +567,7 @@ function debrief:update(now, slots)
         if index > session.flightLast then
             return 1
         end
-        local start, finish, _, _, startedAt = history:flight(session, index)
+        local start, finish, _, _, _, frozen = history:flight(session, index)
         if start and not finish then
             return 1
         end
@@ -573,7 +575,7 @@ function debrief:update(now, slots)
         if not start or finish <= start then
             return 1, true
         end
-        begin(self, index, start, finish, now, startedAt)
+        begin(self, index, start, finish, frozen)
         self.due = now
         return capture(self, slots, 1)
     end

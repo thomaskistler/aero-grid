@@ -104,6 +104,7 @@ poll(400, false, 4, false)
 equal(session.armRevision, armRevision + 1, "disarm boundaries must not wait for flight completion")
 equal(history:armBoundary(session, session.armLast), 300)
 equal(select(2, history:armBoundary(session, session.armLast)), false, "arm boundaries retain their direction")
+equal(select(3, history:armBoundary(session, session.armLast)), 400, "arm boundaries retain their observation tick")
 equal(session.flightActive, true, "disarm markers also exist during flight grace")
 poll(500, false, 5, false)
 equal(feed.value, 5, "grace samples are recorded")
@@ -284,6 +285,8 @@ for now = 20300, 26000, 100 do
     equal(frozenSession.recording, false, "editing must pause recording during a flight")
     equal(frozenSession.elapsed, frozenAt, "recording time must not advance while editing")
 end
+equal(select(3, frozen:armBoundary(frozenSession, frozenSession.armLast)), 23000)
+equal(frozen:armBoundary(frozenSession, frozenSession.armLast), frozenAt, "arm time advances on a frozen axis")
 equal(frozenFeed.value, 2, "no samples are recorded while editing")
 equal(frozenSession.flightActive, true, "the flight itself stays open")
 host.editorUi, host.modelSettingsUi = nil, {}
@@ -304,3 +307,79 @@ frozenPoll(26400, false, 8, false)
 equal(frozenFeed.value, 8)
 equal(frozenSession.elapsed, frozenAt + 100)
 print("History recording time freezes while editing, including during flights")
+
+-- Dashboards keep the broker's completed header even when they consume the
+-- same end on different turns, after the broker has started another flight.
+do
+    events = {}
+    state.epoch, state.armKey, state.active = 3, "L01", false
+    local first, firstSession, _, firstPoll = harness()
+    local second, secondSession, _, secondPoll = harness()
+    firstPoll(30000, false, 1)
+    secondPoll(30000, false, 1)
+    firstPoll(30100, true, 2)
+    secondPoll(30100, true, 2)
+    state.active, state.startedAt, state.flightId = true, 30100, 401
+    event("start", 30100, 30200, 401)
+    firstPoll(30200, true, 3)
+    secondPoll(30200, true, 3)
+    equal(select(6, first:flight(firstSession, 1)), nil, "an open flight has no completed header")
+    state.active = false
+    event("end", 30300, 30400, 401)
+    local header = support.snapshot({
+        identity = support.snapshot({ epoch = state.epoch, sequence = sequence }),
+        flight = 842,
+        model = "First",
+        startedAt = 30100,
+        observedAt = 30400,
+        date = support.snapshot({ year = 2026, mon = 12, day = 24, hour = 9, min = 30, sec = 4 }),
+    })
+    events[#events].header = header
+    firstPoll(30400, false, 4)
+    state.active, state.startedAt, state.flightId, state.displayCount = true, 30500, 402, 843
+    event("start", 30500, 30500, 402)
+    secondPoll(30500, true, 5)
+    local earlier = select(6, first:flight(firstSession, 1))
+    local delayed = select(6, second:flight(secondSession, 1))
+    equal(earlier, header)
+    equal(delayed, header, "queued completion retains its own header, not the live flight's")
+    equal(delayed.flight, 842)
+    equal(delayed.identity.sequence, earlier.identity.sequence, "dashboard-local intervals share broker identity")
+    equal(delayed.identity.epoch, earlier.identity.epoch)
+    firstPoll(30500, true, 5)
+    equal(select(6, first:flight(firstSession, 2)), nil, "a later flight cannot inherit the previous header")
+    state.active = false
+    for id = 1, 65 do
+        event("start", 30500, 30600, id, "L02")
+    end
+
+    firstPoll(30600, false, 6)
+    equal(firstSession.flightLost, true)
+    assert(select(2, first:flight(firstSession, 2)), "journal loss closes the unobserved flight")
+    equal(select(6, first:flight(firstSession, 2)), nil, "inferred closure cannot fabricate metadata")
+    state.epoch = 4
+    firstPoll(30700, false, 7)
+    equal(first:flight(firstSession, 1), nil, "epoch changes discard old intervals and their headers")
+    equal(header.identity.epoch, 3, "existing snapshots remain pinned to their original epoch")
+end
+
+-- Arm timestamps use control time and are released on reset.
+do
+    events = {}
+    state.epoch, state.armKey, state.active = 5, "L01", false
+    local source, view, _, step = harness()
+    step(40000, false, nil)
+    step(40100, true, nil)
+    source.runtime.host = { modelSettingsUi = {} }
+    step(40200, true, nil)
+    local observed = 40210
+    values[1] = false
+    source.runtime.byId.control:update(observed)
+    source:advance(observed + 10)
+    source:update(observed + 10)
+    equal(select(3, source:armBoundary(view, view.armLast)), observed, "use control time, not history drain time")
+    source:resetSession(observed + 20)
+    equal(view.armLast, 0)
+    equal(next(source.sessions[1].armTimes), nil, "reset releases arm timestamps")
+    equal(source:armBoundary(view, 1), nil, "reset cannot expose timestamps from a previous session")
+end
