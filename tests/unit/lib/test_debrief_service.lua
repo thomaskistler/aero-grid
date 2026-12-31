@@ -250,15 +250,15 @@ equal(result.identity.epoch, state.epoch)
 equal(result.identity.sequence, 2)
 
 -- Start dates step back across midnight, month and leap-year boundaries.
-local function date(now, age, year, mon, day, hour, min)
+local function date(now, age, year, mon, day, hour, min, sec)
     local value = debriefModule.dateBefore(now, age)
-    local text = string.format("%d-%d-%d %d:%d", value.year, value.mon, value.day, value.hour, value.min)
-    equal(text, string.format("%d-%d-%d %d:%d", year, mon, day, hour, min))
+    local text = string.format("%d-%d-%d %d:%d:%d", value.year, value.mon, value.day, value.hour, value.min, value.sec)
+    equal(text, string.format("%d-%d-%d %d:%d:%d", year, mon, day, hour, min, sec))
 end
-date({ year = 2025, mon = 11, day = 17, hour = 14, min = 30, sec = 0 }, 360, 2025, 11, 17, 14, 24)
-date({ year = 2025, mon = 3, day = 1, hour = 0, min = 2, sec = 0 }, 180, 2025, 2, 28, 23, 59)
-date({ year = 2024, mon = 3, day = 1, hour = 0, min = 0, sec = 30 }, 60, 2024, 2, 29, 23, 59)
-date({ year = 2025, mon = 1, day = 1, hour = 0, min = 0, sec = 0 }, 1, 2024, 12, 31, 23, 59)
+date({ year = 2025, mon = 11, day = 17, hour = 14, min = 30, sec = 0 }, 360, 2025, 11, 17, 14, 24, 0)
+date({ year = 2025, mon = 3, day = 1, hour = 0, min = 2, sec = 0 }, 180, 2025, 2, 28, 23, 59, 0)
+date({ year = 2024, mon = 3, day = 1, hour = 0, min = 0, sec = 30 }, 60, 2024, 2, 29, 23, 59, 30)
+date({ year = 2025, mon = 1, day = 1, hour = 0, min = 0, sec = 0 }, 1, 2024, 12, 31, 23, 59, 59)
 equal(debriefModule.dateBefore(nil, 10), nil, "no clock means no date")
 
 -- A flight starting after arming and confirmed after a grace period is

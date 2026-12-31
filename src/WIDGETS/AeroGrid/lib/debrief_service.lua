@@ -142,7 +142,7 @@ local function civilFromDays(days)
 end
 
 --- The clock reading `age` seconds before `now`, a getDateTime() table.
----@return table? date year, mon, day, hour, min; nil without a clock.
+---@return table? date year, mon, day, hour, min, sec; nil without a clock.
 function debrief.dateBefore(now, age)
     if type(now) ~= "table" or type(now.year) ~= "number" then
         return nil
@@ -151,7 +151,14 @@ function debrief.dateBefore(now, age)
     local days = daysFromCivil(now.year, now.mon or 1, now.day or 1) + seconds // 86400
     seconds = seconds % 86400
     local year, month, day = civilFromDays(days)
-    return { year = year, mon = month, day = day, hour = seconds // 3600, min = seconds % 3600 // 60 }
+    return {
+        year = year,
+        mon = month,
+        day = day,
+        hour = seconds // 3600,
+        min = seconds % 3600 // 60,
+        sec = seconds % 60,
+    }
 end
 
 --- Use only the broker's end snapshot, even if capture starts much later.
