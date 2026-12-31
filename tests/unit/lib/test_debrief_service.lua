@@ -260,6 +260,7 @@ date({ year = 2025, mon = 3, day = 1, hour = 0, min = 2, sec = 0 }, 180, 2025, 2
 date({ year = 2024, mon = 3, day = 1, hour = 0, min = 0, sec = 30 }, 60, 2024, 2, 29, 23, 59, 30)
 date({ year = 2025, mon = 1, day = 1, hour = 0, min = 0, sec = 0 }, 1, 2024, 12, 31, 23, 59, 59)
 equal(debriefModule.dateBefore(nil, 10), nil, "no clock means no date")
+equal(debriefModule.dateBefore({ year = 2000, mon = 1, day = 1, hour = 0, min = 5, sec = 0 }, 60), nil, "unset clock")
 
 -- A flight starting after arming and confirmed after a grace period is
 -- clipped to its own bounds; a missing reading breaks the line; threshold

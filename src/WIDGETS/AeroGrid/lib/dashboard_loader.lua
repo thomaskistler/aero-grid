@@ -749,11 +749,10 @@ function module.new(dependencies)
                     return true
                 end
                 if not context.glassFile then
-                    local file, message = loadModule(context.path, "lib/verified_file.lua")
-                    if not file then
-                        return fail("glass cache: " .. tostring(message))
+                    if not context.verifiedFile then
+                        return fail("glass cache: verified_file unavailable")
                     end
-                    context.glassFile = file
+                    context.glassFile = context.verifiedFile
                     return true
                 end
                 local persistent = context.backgroundCacheModule.new(

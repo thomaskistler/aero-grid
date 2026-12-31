@@ -17,15 +17,15 @@ local function validIdentity(filename)
     return type(filename) == "string" and string.find(filename, "%S") ~= nil and not string.find(filename, "%z")
 end
 
-local function dependency(path, name)
+local function dependency(path, name, ...)
     local filename = path .. (string.sub(path, -1) == "/" and "" or "/") .. "lib/" .. name .. ".lua"
-    return assert((loadScript or loadfile)(filename))()
+    return assert((loadScript or loadfile)(filename))(...)
 end
 
 local sidecarModule
-local function sidecar(path)
+local function sidecar(path, writer)
     if not sidecarModule then
-        sidecarModule = dependency(path, "model_settings_sidecar")
+        sidecarModule = dependency(path, "model_settings_sidecar", writer or dependency(path, "verified_file"))
     end
     return sidecarModule
 end
@@ -43,7 +43,7 @@ function storeModule.new(widgetPath, yaml, env, fileOps)
     local writer = env.verifiedFile or dependency(widgetPath, "verified_file")
     local operations = writer.operations(fileOps)
     local api = model or {}
-    local backend = (env.sidecar or sidecar(widgetPath)).new(widgetPath, {
+    local backend = (env.sidecar or sidecar(widgetPath, writer)).new(widgetPath, {
         getOutput = env.getOutput or api.getOutput,
         setOutput = env.setOutput or api.setOutput,
         getTime = env.getTime or getTime,
