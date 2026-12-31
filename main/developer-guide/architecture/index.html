@@ -496,6 +496,10 @@ Layout saves and previews do not write model settings.
 Changing the arm condition rebuilds registered dashboards and clears captured
 homes, while preserving layouts and active-flight completion/cleanup.</p>
 <p>Legacy filename-encoded development records are not imported.</p>
+<p>Saved debriefs live in <code>/AEROGRID/debriefs/&lt;ID&gt;/&lt;layout&gt;/</code>, one file per flight
+named by its start date and time (<code>YYYY-MM-DD-HHMMSS.bin</code>, with <code>-N</code> added when
+taken). The folder's contents are the Debrief history; deleting a file deletes
+the flight. Model settings never assigns an ID that already has a folder there.</p>
 <p>A model change or session reset advances the flight epoch. Session reset
 cancels detection, releases its owned output, and clears dashboard session
 data in bounded callbacks without replacing subscriptions, objects, or drafts.
