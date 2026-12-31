@@ -22,9 +22,10 @@ filename changes also create a new record; old records are left on the SD card.
 Changing or clearing the CH32 name unlinks settings; restoring the ID relinks
 them. The ID can appear in channel source lists and Output panels.
 To transfer settings to another radio, also copy
-`/AEROGRID/models/<ID>.yaml` from the SD card.
+`/AEROGRID/models/<ID>.yaml` from the SD card. Copy
+`/AEROGRID/debriefs/<ID>/` too to keep the Debrief history.
 
-![AeroGrid menu with Model settings, UI setup, and Flight debrief](../assets/editor/aero-menu.png)
+![AeroGrid menu with Model settings, UI setup, Debrief setup, and Debrief history](../assets/editor/aero-menu.png)
 
 ## Arming
 
