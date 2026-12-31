@@ -111,7 +111,7 @@ local function show(context, state, target)
     local tile = tiles(state)[target.tile or 0]
     local fields, title, read, write
     if target.kind == "list" then
-        title = "Flight debrief"
+        title = "Debrief setup"
         fields = page.listFields(state, {
             configured = configured(context),
             canAdd = module.canAdd(state.session.draft.debrief),

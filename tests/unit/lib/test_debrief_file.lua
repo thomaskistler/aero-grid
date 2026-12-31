@@ -462,6 +462,18 @@ assert(shortResult == nil and shortReason == "Damaged" and shortDetail == "trunc
 local newer, status = decode(sub(bytes, 1, 4) .. "\2" .. sub(bytes, 6))
 assert(newer == nil and status == "Saved by a newer AeroGrid")
 
+-- A history row reads only the start of a file.
+local head = assert(file.header(sub(bytes, 1, file.HEADER_SIZE)))
+assert(head.flight == 42 and head.model == "Ranger" and head.duration == 12345 and head.level == "critical")
+assert(head.started.year == 2024 and head.started.sec == 15 and not head.tiles)
+assert(
+    select(2, file.header(sub(bytes, 1, 4) .. "\2" .. sub(bytes, 6, file.HEADER_SIZE))) == "Saved by a newer AeroGrid"
+)
+for _, broken in ipairs({ sub(bytes, 1, 20), "XGDB" .. sub(bytes, 5, file.HEADER_SIZE), sub(bytes, 1, 8) .. "TILE" }) do
+    local none, why = file.header(broken)
+    assert(none == nil and why == "Damaged")
+end
+
 -- Series of one tile share the column count shown.
 local mixed = debrief(1, 100, { 2 })
 mixed.tiles[1].series[2].columns = store(105)

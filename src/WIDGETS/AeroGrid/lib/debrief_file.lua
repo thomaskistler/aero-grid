@@ -8,6 +8,8 @@ local MAGIC, VERSION = "AGDB", 1
 -- allowance. A step starts no unit with less than FLOOR left.
 local BYTE_COST, SLOT_COST, LEVEL_COST, WRITE_COST, READ_COST, IO_COST, FLOOR = 3, 10, 13, 240, 450, 320, 500
 local EMPTY_RUN = 64
+-- Measured Lua instructions to read and restore one column record.
+local COLUMN_COST = 240
 local STATISTICS = { [0] = "min", "max", "avg", "delta" }
 local ACCENTS = { "cyan", "green", "amber", "orange" }
 local LEVELS = { [0] = "normal", "warning", "critical" }
@@ -439,8 +441,16 @@ function decoder:bytes(size)
     return self:take(size)
 end
 
+local SIZES = setmetatable({}, {
+    __index = function(sizes, format)
+        local size = string.packsize(format)
+        sizes[format] = size
+        return size
+    end,
+})
+
 function decoder:get(format)
-    return unpack(format, self:bytes(string.packsize(format)))
+    return unpack(format, self:bytes(SIZES[format]))
 end
 
 function decoder:text()
@@ -603,18 +613,27 @@ function parse.COLS(job, allowance)
         return READ_COST, job.left == 0
     end
     local target, width, bucket, spent = job.target, job.width, part.cursor, 0
-    while job.left > 0 and affords(spent, READ_COST, allowance) do
+    while job.left > 0 and affords(spent, COLUMN_COST, allowance) do
         local flag = job:get("<B")
         local kind = KINDS[flag & 7]
         check(kind and flag <= 31 and (kind == "data" or flag <= 4), "column kind or flags")
         local count, low, high, from
         if kind == "data" then
-            count, low = 1, job:get("<I2")
-            high = flag & 16 ~= 0 and low or job:get("<I2")
-            check(low <= high, "data column bounds")
-            if flag & 8 ~= 0 then
-                from = job:get("<I2")
+            -- One read per record: bit 3 adds the incoming value, bit 4 drops the high.
+            local fields = flag >> 3 & 3
+            count = 1
+            if fields == 0 then
+                low, high = job:get("<I2I2")
+            elseif fields == 1 then
+                low, high, from = job:get("<I2I2I2")
+            elseif fields == 2 then
+                low = job:get("<I2")
+                high = low
+            else
+                low, from = job:get("<I2I2")
+                high = low
             end
+            check(low <= high, "data column bounds")
         elseif kind == "hold" then
             low, count = job:get("<I2I2")
         else
@@ -622,7 +641,7 @@ function parse.COLS(job, allowance)
         end
         check(count >= 1 and count <= width - bucket, "column run")
         target:restoreColumn(bucket, kind, count, low, high, from)
-        bucket, spent = bucket + count, spent + READ_COST
+        bucket, spent = bucket + count, spent + COLUMN_COST
     end
     part.cursor = bucket
     return spent, job.left == 0
@@ -803,6 +822,29 @@ end
 
 function decoder:step(allowance)
     return run(self, "Damaged", decodeStep, allowance)
+end
+
+--- Bytes that always hold the file header and a whole HEAD section.
+file.HEADER_SIZE = 8 + 8 + 4 + 1 + 255 + 7 + 4 + 2
+
+--- The flight number, model, start, duration and level from the first bytes
+--- of a file (up to HEADER_SIZE), or nil and the reason it can't be shown.
+function file.header(bytes)
+    local job = setmetatable({ total = #bytes, size = 0, buffer = bytes, offset = 1, fetched = #bytes }, decoder)
+    return run(job, "Damaged", function()
+        local magic, version, flags, reserved = unpack("<c4BBI2", job:take(8))
+        check(magic == MAGIC, "invalid magic")
+        check(version <= VERSION, nil, "Saved by a newer AeroGrid")
+        check(version == VERSION and flags == 0 and reserved == 0, "invalid header")
+        local tag, length = unpack("<c4I4", job:take(8))
+        check(tag == "HEAD" and length <= job.total - job.size, "missing HEAD")
+        job.left = length
+        parse.HEAD(job)
+        check(job.left == 0, "unexpected section payload")
+        local decoded = job.decoded
+        decoded.tiles, decoded.marks = nil, nil
+        return decoded
+    end)
 end
 
 return file

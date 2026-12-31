@@ -8,7 +8,8 @@ local menu = {}
 local TILES = {
     { icon = "model", label = "Model\nsettings", action = "modelSettings" },
     { icon = "theme", label = "UI\nsetup", action = "uiSetup" },
-    { icon = "stats", label = "Flight\ndebrief", action = "debrief" },
+    { icon = "stats", label = "Debrief\nsetup", action = "debrief" },
+    { icon = "notes", label = "Debrief\nhistory", action = "debriefHistory" },
 }
 
 local function backgroundColor(context)
@@ -135,6 +136,10 @@ local function open(context, state)
             return math.floor(value * scale + 0.5)
         end
         local padding, gap, tileWidth, tileHeight = px(12), px(12), px(88), px(80)
+        -- Narrow displays shrink the gaps first, then the tiles.
+        local room = context.zone.w - 2 * px(4) - padding * 2
+        gap = math.max(px(4), math.min(gap, (room - tileWidth * #TILES) // (#TILES - 1)))
+        tileWidth = math.min(tileWidth, (room - gap * (#TILES - 1)) // #TILES)
         local width, height = padding * 2 + tileWidth * #TILES + gap * (#TILES - 1), px(32) + tileHeight + padding
         local x, y = math.floor((context.zone.w - width) / 2), state.h + px(4)
         state.bounds = { x = x, y = y, w = width, h = height }

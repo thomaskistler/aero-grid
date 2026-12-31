@@ -125,6 +125,24 @@ for _, failure in ipairs({ "write", "corrupt", "rename", "model", "id" }) do
     assert(not not job.cancelled == (failure == "model"), failure .. " cancels only on a model change")
 end
 
+-- The coordinator counts finished saves, failed ones included.
+do
+    local owner, queue, result, _, ops, pump = fixture()
+    owner.status, owner.id = "owned", "AGCOPY"
+    local job = queue:submit("Glider", result)
+    pump()
+    assert(job.done and not job.error and queue:saved() == 1, "a successful save is counted")
+    local later = {}
+    for key, value in pairs(result) do
+        later[key] = value
+    end
+    later.identity = { filename = owner.filename, generation = 1, epoch = 1, sequence = 3 }
+    ops.inject("write")
+    job = queue:submit("Glider", later)
+    pump()
+    assert(job.done and job.error and queue:saved() == 2, "a failed save is counted too")
+end
+
 for _, status in ipairs({ "none", "blocked", "error" }) do
     local owner, queue, result, files, _, pump = fixture()
     owner.status, owner.id = status, "Cannot use this model's archive"

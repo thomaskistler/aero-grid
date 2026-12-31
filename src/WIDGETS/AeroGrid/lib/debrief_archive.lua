@@ -21,6 +21,23 @@ function archive.stamp(started)
     )
 end
 
+--- The start time in a saved flight's name; nil when it was unknown.
+function archive.started(name)
+    local year, mon, day, hour, min, sec = string.match(name, "^(%d%d%d%d)%-(%d%d)%-(%d%d)%-(%d%d)(%d%d)(%d%d)")
+    year = tonumber(year)
+    if not year or year == 0 then
+        return nil
+    end
+    return {
+        year = year,
+        mon = tonumber(mon),
+        day = tonumber(day),
+        hour = tonumber(hour),
+        min = tonumber(min),
+        sec = tonumber(sec),
+    }
+end
+
 function archive.name(stamp, n)
     return stamp .. (n == 1 and "" or "-" .. n) .. ".bin"
 end
@@ -54,6 +71,8 @@ end
 -- time they take on the SD card rather than Lua instructions. Phase 8 tunes
 -- them on the radio.
 local ENTRY_COST, STAT_COST = 100, 400
+-- About the Lua instructions to move one sorted name into the result.
+local NAME_COST = 12
 -- Sort keys are the stamp and a zero-padded N ahead of the name, so a plain
 -- string sort orders them without a Lua comparator.
 local KEY_PREFIX = 17 + 9
@@ -63,10 +82,14 @@ lister.__index = lister
 
 --- List saved flights in `folder` over several step() calls.
 function archive.lister(folder, ops)
-    return setmetatable({ folder = folder, ops = ops or { dir = dir, stat = fstat }, keys = {} }, lister)
+    return setmetatable(
+        { folder = folder, ops = ops or { dir = dir, stat = fstat }, keys = {}, temporary = {} },
+        lister
+    )
 end
 
---- Do about `allowance` of listing work.
+--- Do about `allowance` of listing work. Once done, `temporary` holds the
+--- paths of unfinished saves found in the folder.
 ---@return boolean? done true with the names newest first; false while
 --- listing; nil and an error if the folder exists but can't be read (a
 --- later step tries again).
@@ -88,20 +111,32 @@ function lister:step(allowance)
         end
     end
     local spent, keys = 0, self.keys
+    if self.sorted then
+        -- Newest first, a bounded number of names per step.
+        local sorted, count = self.sorted, #keys
+        local last = math.min(count, #sorted + math.max(1, allowance // NAME_COST))
+        for index = #sorted + 1, last do
+            sorted[index] = string.sub(keys[count + 1 - index], KEY_PREFIX + 1)
+        end
+        if last < count then
+            return false
+        end
+        self.names, self.keys, self.sorted = sorted, nil, nil
+        return true, sorted
+    end
     while spent == 0 or spent + ENTRY_COST + STAT_COST <= allowance do
         local name = self.iterator()
         if not name then
             table.sort(keys)
-            local names, count = {}, #keys
-            for index = 1, count do
-                names[index] = string.sub(keys[count + 1 - index], KEY_PREFIX + 1)
-            end
-            self.names, self.keys = names, nil
-            return true, names
+            self.sorted = {}
+            return false
         end
         spent = spent + ENTRY_COST
         local stamp, n = archive.parse(name)
-        if stamp then
+        if not stamp and string.sub(name, -4) == ".tmp" and archive.parse(string.sub(name, 1, -5)) then
+            -- Left by an interrupted save; `temporary` lists them for removal.
+            self.temporary[#self.temporary + 1] = folder .. "/" .. name
+        elseif stamp then
             local info = ops.stat(folder .. "/" .. name)
             spent = spent + STAT_COST
             -- FatFs AM_DIR is bit 0x10 of attrib.

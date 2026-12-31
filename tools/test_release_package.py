@@ -78,7 +78,7 @@ class ReleaseTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     {name for name in assets if name.startswith("menu-")},
-                    {f"menu-{icon}-{color}-{size}.png" for icon in ("model", "stats", "theme")
+                    {f"menu-{icon}-{color}-{size}.png" for icon in ("model", "notes", "stats", "theme")
                      for color in ("black", "white") for size in (36, 45, 62)}
                     | {"menu-title.svg", *(f"menu-title-{size}.png" for size in (36, 45, 62))},
                 )
