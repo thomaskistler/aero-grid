@@ -72,6 +72,28 @@ local function setRound(object, centreX, centreY, changes)
     object:set(changes)
 end
 
+--- The heading font a frame chose, and the smallest it may be fitted down to.
+local function headingFonts(frame, fonts)
+    local font = frame.labelFont or fonts.label
+    return font, font ~= fonts.label and font or fonts.badge
+end
+
+--- Show or hide a badge to match its frame, touching LVGL only on a change.
+local function syncBadge(badge, header, frame)
+    local hidden = frame.badgeHidden == true
+    if header and header.badgeHidden == hidden then
+        return
+    end
+    if hidden then
+        lvgl.hide(badge)
+    else
+        lvgl.show(badge)
+    end
+    if header then
+        header.badgeHidden = hidden
+    end
+end
+
 --- Create a panel's header row: a quiet label beside a state badge.
 --- The badge sits next to the label rather than over it, because the source
 --- name and the state must be readable at the same time.
@@ -90,10 +112,11 @@ function primitives.header(parent, theme, frame, fonts, text, presentation, them
     -- heading went through neither and was handed to LVGL, whose default long
     -- mode wraps and whose content height then grows over the reading.
     local fit = themeBuilder and themeBuilder.fitHeading
-    local heading, font, dropped = text, fonts.label, nil
+    local labelFont, minimumFont = headingFonts(frame, fonts)
+    local heading, font, dropped = text, labelFont, nil
     local width, hidden = frame.labelWidth, frame.labelHidden
     if fit then
-        heading, font, dropped = fit(text, width, fonts.label, fonts.badge)
+        heading, font, dropped = fit(text, width, labelFont, minimumFont)
     else
         heading = string.upper(tostring(text == nil and "" or text))
     end
@@ -121,9 +144,10 @@ function primitives.header(parent, theme, frame, fonts, text, presentation, them
         fonts = fonts,
         text = text,
         badgeText = "",
+        badgeHidden = frame.badgeHidden == true,
         hidden = hidden,
         width = width,
-        labelFont = fonts.label,
+        labelFont = labelFont,
         badgeFont = fonts.badge,
         dropped = dropped,
     }
@@ -131,6 +155,9 @@ function primitives.header(parent, theme, frame, fonts, text, presentation, them
     labelFonts[label].header = header
     if hidden then
         lvgl.hide(label)
+    end
+    if header.badgeHidden then
+        lvgl.hide(badge)
     end
 
     return label, badge, dropped
@@ -155,21 +182,22 @@ function primitives.setHeading(label, themeBuilder, frame, fonts, text, color, c
     local header = state.header
     local badgeText = header and header.badgeText or ""
     local width, hidden = themeBuilder.headingWidth(frame, fonts.badge, badgeText)
+    local labelFont, minimumFont = headingFonts(frame, fonts)
     local heading, font, dropped
     if
         header
         and header.text == text
         and header.width == width
-        and header.labelFont == fonts.label
+        and header.labelFont == labelFont
         and header.badgeFont == fonts.badge
     then
         dropped = header.dropped
     else
-        heading, font, dropped = themeBuilder.fitHeading(text, width, fonts.label, fonts.badge)
+        heading, font, dropped = themeBuilder.fitHeading(text, width, labelFont, minimumFont)
         state.value = font
         if header then
             header.text, header.width, header.dropped = text, width, dropped
-            header.labelFont, header.badgeFont = fonts.label, fonts.badge
+            header.labelFont, header.badgeFont = labelFont, fonts.badge
         end
     end
     if header then
@@ -259,6 +287,7 @@ function primitives.setBadge(context, themeBuilder, badge, frame, font, text, co
     end
     badge:set(changes)
     local header = headers[badge]
+    syncBadge(badge, header, frame)
     if header and (header.badgeText ~= text or header.frame ~= frame) then
         header.badgeText = text
         primitives.setHeading(header.label, themeBuilder, frame, header.fonts, header.text)
@@ -287,10 +316,11 @@ function primitives.placeHeader(label, badge, frame, themeBuilder, fonts, text, 
         and header.frame.labelWidth == frame.labelWidth
         and header.frame.badgeX == frame.badgeX
         and header.frame.badgeWidth == frame.badgeWidth
-        and header.labelFont == fonts.label
+        and header.labelFont == (frame.labelFont or fonts.label)
         and header.badgeFont == fonts.badge
         and (text == nil or text == header.text)
         and (badgeText == nil or badgeText == header.badgeText)
+        and header.badgeHidden == (frame.badgeHidden == true)
     then
         header.frame, header.fonts = frame, fonts
         return
@@ -323,6 +353,7 @@ function primitives.placeHeader(label, badge, frame, themeBuilder, fonts, text, 
         badgeChanges.x, badgeChanges.w = primitives.badgeX(themeBuilder, frame, fonts.badge, badgeText)
     end
     badge:set(badgeChanges)
+    syncBadge(badge, header, frame)
     if not (themeBuilder and fonts and text ~= nil) then
         if frame.labelHidden then
             lvgl.hide(label)

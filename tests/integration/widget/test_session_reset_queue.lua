@@ -2,6 +2,7 @@
 
 local root = assert(...)
 local fixture = assert(loadfile(root .. "/tests/support/widget_fixture.lua"))(root).new()
+local NO_TASKS = {}
 local noGrant = assert(loadfile(root .. "/tests/support/no_grant.lua"))()
 fixture.reset()
 local definition = fixture.module("main.lua")
@@ -100,7 +101,7 @@ context.flightFactory = {
             flightTurns = flightTurns + 1
         end,
         tasks = function()
-            return {}
+            return NO_TASKS
         end,
     },
 }

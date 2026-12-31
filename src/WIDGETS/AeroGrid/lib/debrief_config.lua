@@ -496,15 +496,43 @@ local function readingSeries(entry, statistic, chart, labelled)
     return series
 end
 
+-- Panels a derivation step reads.
+local DERIVE_BATCH = 8
+
+--- Start building a debrief from a layout's panels: what a pilot would want
+--- to see after a flight with this dashboard. Every tile is Compact.
+--- `debrief.stepDerive` does the work a few panels at a time.
+---@param panels table[] The layout's panels.
+---@param present? fun(source: string): boolean Whether the model has a sensor.
+---@param thresholds? table<string, table> The layout's thresholds by sensor.
+---@return table job
+function debrief.beginDerive(panels, present, thresholds)
+    return {
+        panels = type(panels) == "table" and panels or {},
+        present = present or sensorPresent,
+        thresholds = thresholds,
+        index = 0,
+        tiles = {},
+        seen = {},
+    }
+end
+
 --- Sources whose readings fall toward danger, so a fill records their
 --- minimum. Thresholds are the layout's, owned as the telemetry registry owns
 --- them; a source without any follows the first Metric naming a direction.
-local function fallingSources(panels, thresholds)
-    local falling = {}
-    for sensor, spec in pairs(thresholds or {}) do
-        falling[sensor] = type(spec) == "table" and spec.falling == true
+local function fallingStep(job)
+    local falling = job.falling
+    if not falling then
+        falling = {}
+        for sensor, spec in pairs(job.thresholds or {}) do
+            falling[sensor] = type(spec) == "table" and spec.falling == true
+        end
+        job.falling = falling
     end
-    for _, panel in ipairs(panels) do
+    local panels = job.panels
+    local last = math.min(job.index + DERIVE_BATCH * 2, #panels)
+    for index = job.index + 1, last do
+        local panel = panels[index]
         if type(panel) == "table" and panel.type == "metric" then
             for _, entry in ipairs(entries(config(panel))) do
                 local direction = entry.direction
@@ -514,32 +542,14 @@ local function fallingSources(panels, thresholds)
             end
         end
     end
-    return falling
+    job.index = last
+    if last == #panels then
+        job.fallingDone, job.index = true, 0
+    end
 end
 
---- Build a debrief from a layout's panels: what a pilot would want to see
---- after a flight with this dashboard. Every tile is Compact.
----@param panels table[] The layout's panels.
----@param present? fun(source: string): boolean Whether the model has a sensor.
----@param thresholds? table<string, table> The layout's thresholds by sensor.
----@return table section
-function debrief.fromPanels(panels, present, thresholds)
-    present = present or sensorPresent
-    panels = type(panels) == "table" and panels or {}
-    local falling, tiles, seen = fallingSources(panels, thresholds), {}, {}
-
-    local function has(source)
-        return named(source) and (PUBLISHED[source] or present(source) and true or false)
-    end
-    local function add(title, list)
-        if #list > 0 and #tiles < debrief.MAX_TILES then
-            tiles[#tiles + 1] = { title = title, colSpan = 2, rowSpan = 2, series = list }
-        end
-    end
-    local function title(label, fallback)
-        return named(label) and label or fallback
-    end
-
+--- The first Battery and Link panels lead; the rest keep layout order.
+local function orderPanels(panels)
     local ordered = {}
     for _, kind in ipairs({ "rx-battery", "link-status" }) do
         for _, panel in ipairs(panels) do
@@ -554,86 +564,139 @@ function debrief.fromPanels(panels, present, thresholds)
             ordered[#ordered + 1] = panel
         end
     end
+    return ordered
+end
 
-    for _, panel in ipairs(ordered) do
-        local kind, settings = type(panel) == "table" and panel.type, config(panel)
-        -- Only the first Battery, Link, and Navigation panel publishes.
-        local first = kind and not seen[kind]
-        if kind then
-            seen[kind] = true
+local function panelTiles(job, panel)
+    local falling, tiles, seen, present = job.falling, job.tiles, job.seen, job.present
+
+    local function has(source)
+        return named(source) and (PUBLISHED[source] or present(source) and true or false)
+    end
+    local function add(title, list)
+        if #list > 0 and #tiles < debrief.MAX_TILES then
+            tiles[#tiles + 1] = { title = title, colSpan = 2, rowSpan = 2, series = list }
         end
-        if kind == "rx-battery" and first then
-            local list = { { source = "VCel", statistic = "min" } }
-            if has("Capa") then
-                list[2] = { source = "Capa", statistic = "delta", label = "used" }
+    end
+    local function title(label, fallback)
+        return named(label) and label or fallback
+    end
+
+    local kind, settings = type(panel) == "table" and panel.type, config(panel)
+    -- Only the first Battery, Link, and Navigation panel publishes.
+    local first = kind and not seen[kind]
+    if kind then
+        seen[kind] = true
+    end
+    if kind == "rx-battery" and first then
+        local list = { { source = "VCel", statistic = "min" } }
+        if has("Capa") then
+            list[2] = { source = "Capa", statistic = "delta", label = "used" }
+        end
+        add(title(settings.label, "RX battery"), list)
+    elseif kind == "link-status" and first then
+        local list = {}
+        for _, source in ipairs(linkSources(settings)) do
+            if has(source) then
+                list[#list + 1] = { source = source, statistic = "min" }
             end
-            add(title(settings.label, "RX battery"), list)
-        elseif kind == "link-status" and first then
-            local list = {}
-            for _, source in ipairs(linkSources(settings)) do
-                if has(source) then
-                    list[#list + 1] = { source = source, statistic = "min" }
+        end
+        add(title(settings.label, "Link"), list)
+    elseif kind == "navigation" and first then
+        add("Speed", has("GSpd") and { { source = "GSpd", statistic = "max" } } or {})
+        add(title(settings.label, "Navigation"), {
+            { source = "HDst", statistic = "max" },
+            { source = "FDst", statistic = "delta", label = "flown" },
+        })
+        local satellites = satelliteSource(settings)
+        add("Satellites", has(satellites) and { { source = satellites, statistic = "min" } } or {})
+    elseif kind == "chart" or kind == "metric" then
+        local readings, statistics, used = {}, {}, {}
+        for _, entry in ipairs(entries(settings)) do
+            local source, statistic = entry.source, nil
+            if kind == "metric" then
+                local base, suffix = string.match(source, "^(.-)([+-])$")
+                if base and has(base) then
+                    source, statistic = base, suffix == "+" and "max" or "min"
                 end
             end
-            add(title(settings.label, "Link"), list)
-        elseif kind == "navigation" and first then
-            add("Speed", has("GSpd") and { { source = "GSpd", statistic = "max" } } or {})
-            add(title(settings.label, "Navigation"), {
-                { source = "HDst", statistic = "max" },
-                { source = "FDst", statistic = "delta", label = "flown" },
-            })
-            local satellites = satelliteSource(settings)
-            add("Satellites", has(satellites) and { { source = satellites, statistic = "min" } } or {})
-        elseif kind == "chart" or kind == "metric" then
-            local readings, statistics, used = {}, {}, {}
-            for _, entry in ipairs(entries(settings)) do
-                local source, statistic = entry.source, nil
-                if kind == "metric" then
-                    local base, suffix = string.match(source, "^(.-)([+-])$")
-                    if base and has(base) then
-                        source, statistic = base, suffix == "+" and "max" or "min"
-                    end
-                end
-                statistic = statistic or (falling[source] and "min" or "max")
-                if
-                    #readings < debrief.MAX_SERIES
-                    and has(source)
-                    and (kind == "chart" or not used[source] or not used[source][statistic])
-                then
-                    local reading = entry
-                    if source ~= entry.source then
-                        reading = copy(entry)
-                        reading.source = source
-                    end
-                    readings[#readings + 1] = reading
-                    statistics[#readings] = statistic
-                    used[source] = used[source] or {}
-                    used[source][statistic] = true
-                end
-            end
+            statistic = statistic or (falling[source] and "min" or "max")
             if
-                kind == "metric"
-                and (used.Alt or used.GAlt)
-                and not used.VSpd
-                and has("VSpd")
-                and #readings < debrief.MAX_SERIES
+                #readings < debrief.MAX_SERIES
+                and has(source)
+                and (kind == "chart" or not used[source] or not used[source][statistic])
             then
-                readings[#readings + 1] = { source = "VSpd", label = "VSpeed" }
+                local reading = entry
+                if source ~= entry.source then
+                    reading = copy(entry)
+                    reading.source = source
+                end
+                readings[#readings + 1] = reading
+                statistics[#readings] = statistic
+                used[source] = used[source] or {}
+                used[source][statistic] = true
             end
-            local list = {}
-            for index, entry in ipairs(readings) do
-                local statistic = statistics[index] or (falling[entry.source] and "min" or "max")
-                list[index] = readingSeries(entry, statistic, kind == "chart", #readings > 1)
-            end
-            local head = readings[1]
-            local name = head and title(head.label, head.source)
-            add(kind == "chart" and title(settings.label, name) or name, list)
         end
+        if
+            kind == "metric"
+            and (used.Alt or used.GAlt)
+            and not used.VSpd
+            and has("VSpd")
+            and #readings < debrief.MAX_SERIES
+        then
+            readings[#readings + 1] = { source = "VSpd", label = "VSpeed" }
+        end
+        local list = {}
+        for index, entry in ipairs(readings) do
+            local statistic = statistics[index] or (falling[entry.source] and "min" or "max")
+            list[index] = readingSeries(entry, statistic, kind == "chart", #readings > 1)
+        end
+        local head = readings[1]
+        local name = head and title(head.label, head.source)
+        add(kind == "chart" and title(settings.label, name) or name, list)
+    end
+end
+
+--- Advance a derivation by one bounded step.
+---@param job table From `debrief.beginDerive`.
+---@return table? section The debrief once every panel has been read.
+function debrief.stepDerive(job)
+    if not job.fallingDone then
+        fallingStep(job)
+        return nil
+    end
+    if not job.ordered then
+        job.ordered = orderPanels(job.panels)
+        return nil
+    end
+    local ordered, tiles = job.ordered, job.tiles
+    local last = math.min(job.index + DERIVE_BATCH, #ordered)
+    for index = job.index + 1, last do
+        panelTiles(job, ordered[index])
         if #tiles == debrief.MAX_TILES then
+            last = #ordered
             break
         end
     end
+    job.index = last
+    if last < #ordered then
+        return nil
+    end
     return { size = "compact", tiles = tiles }
+end
+
+--- Build a debrief from a layout's panels in one call.
+---@param panels table[] The layout's panels.
+---@param present? fun(source: string): boolean Whether the model has a sensor.
+---@param thresholds? table<string, table> The layout's thresholds by sensor.
+---@return table section
+function debrief.fromPanels(panels, present, thresholds)
+    local job = debrief.beginDerive(panels, present, thresholds)
+    local section = debrief.stepDerive(job)
+    while not section do
+        section = debrief.stepDerive(job)
+    end
+    return section
 end
 
 --- Replace a section's tiles with those built from the panels.
@@ -641,9 +704,10 @@ end
 ---@param panels table[]
 ---@param present? fun(source: string): boolean
 ---@param thresholds? table<string, table>
+---@param derived? table A section `debrief.stepDerive` already built.
 ---@return integer count
-function debrief.fill(section, panels, present, thresholds)
-    section.tiles = debrief.fromPanels(panels, present, thresholds).tiles
+function debrief.fill(section, panels, present, thresholds, derived)
+    section.tiles = (derived or debrief.fromPanels(panels, present, thresholds)).tiles
     debrief.setSize(section, section.size or "compact")
     return #section.tiles
 end

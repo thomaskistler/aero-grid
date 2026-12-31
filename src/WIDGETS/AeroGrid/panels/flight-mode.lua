@@ -116,6 +116,7 @@ function flightMode.regionsFor(theme, themeBuilder, rect, layout, fonts, widest,
         frame = themeBuilder.frame(theme, rect, fonts),
         forms = forms,
         draws = { rows = layout.showDetail == true, visual = false },
+        descends = true,
     }, out or {})
 
     -- A flight mode is a name and there is nothing to gauge, so this panel has

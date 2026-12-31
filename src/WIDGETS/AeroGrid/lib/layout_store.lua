@@ -497,17 +497,29 @@ function layoutStore.advanceSave(state)
             state.panelMigrationVersion = nextVersion
             return false
         end
-        layout.normalizePanel(state.pendingPanel)
-        local text, encodeError = yaml.serialize({ panels = { state.pendingPanel } })
-        if not text then
-            return true, false, encodeError
+        -- Like a debrief tile, a panel is encoded, parsed, and validated in
+        -- separate callbacks: together they exceed one for a dense metric.
+        if not state.panelText then
+            layout.normalizePanel(state.pendingPanel)
+            local text, encodeError = yaml.serialize({ panels = { state.pendingPanel } })
+            if not text then
+                return true, false, encodeError
+            end
+            state.panelText = text
+            return false
         end
-        local parsed, parseError = yaml.parse(text)
-        if not parsed then
-            return true, false, parseError
+        local text = state.panelText
+        if not state.parsedPanel then
+            local parsed, parseError = yaml.parse(text)
+            if not parsed then
+                return true, false, parseError
+            end
+            state.parsedPanel = parsed.panels[1]
+            return false
         end
-        local panel = parsed.panels[1]
-        local valid, panelError = layout.validatePanel(panel, state.index, grid, state.accepted, state.identifiers)
+        local panel = state.parsedPanel
+        local valid, panelError =
+            layout.validatePanel(panel, state.index, grid, state.accepted, state.identifiers, state.document.grid)
         if not valid then
             return true, false, panelError
         end
@@ -515,7 +527,7 @@ function layoutStore.advanceSave(state)
         state.identifiers[panel.id] = true
         state.parts[#state.parts + 1] = string.sub(text, #"panels:\n" + 1)
         state.index = state.index + 1
-        state.pendingPanel = nil
+        state.pendingPanel, state.panelText, state.parsedPanel = nil, nil, nil
         state.panelMigrationVersion = nil
         return false
     end

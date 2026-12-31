@@ -47,11 +47,12 @@ local function testInstructionBudget()
     end
 
     --- Build a layout that fills the grid with single-cell metrics.
-    local function fullGridLayout(count, panelType)
+    local function fullGridLayout(count, panelType, size)
         panelType = panelType or "metric"
-        local lines = { "version: 1", "grid:", "  columns: 4", "  rows: 4", "panels:" }
+        size = size or 4
+        local lines = { "version: 1", "grid:", "  columns: " .. size, "  rows: " .. size, "panels:" }
         for i = 1, count do
-            local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
+            local col, row = (i - 1) % size, math.floor((i - 1) / size)
             lines[#lines + 1] = "  - id: m" .. i
             lines[#lines + 1] = "    type: " .. panelType
             lines[#lines + 1] = "    col: " .. col
@@ -340,6 +341,11 @@ local function testInstructionBudget()
             tick(1)
             record(label .. " refresh/steady", measure(definition.refresh, context))
         end
+        -- A late callback finds many panels due at once.
+        tick(21)
+        for _ = 1, 4 do
+            record(label .. " refresh/backlog", measure(definition.refresh, context))
+        end
 
         -- Prove the sampled frames actually did work. A scheduling bug that
         -- silently stopped dispatching would otherwise make this test pass by
@@ -381,6 +387,7 @@ local function testInstructionBudget()
 
     exercise("gallery", galleryPath, 10, { "telemetry", "model", "control", "navigation" })
     exercise("full grid", makeWidget("budget-16", fullGridLayout(16)), 16, { "telemetry" })
+    exercise("8x8 grid", makeWidget("budget-64", fullGridLayout(64, "metric", 8)), 64, { "telemetry" })
     local linkReview = assert(hostIo.open(developmentLayoutsPath .. "review-link-status.yaml", "r"))
     local linkReviewYaml = linkReview:read("a")
     linkReview:close()

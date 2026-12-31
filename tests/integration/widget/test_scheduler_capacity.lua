@@ -43,12 +43,18 @@ context.servicesModule.register(context.serviceRuntime, {
         return slots
     end,
 }, 0)
+-- Enrol the service first; a callback that enrols tasks charges for them.
+fixture.tick(1)
+definition.refresh(context)
 local totals = context.scheduler.stats()
 local used, available = totals.used, totals.available
 fixture.tick(100)
 definition.refresh(context)
 assert(granted == 32 and context.remainingSlots == 8)
 assert(totals.available - available == 40 and totals.used - used < 40)
+-- Hiding resynchronizes the tasks, which that callback pays for.
+fixture.tick(10)
+definition.background(context)
 fixture.tick(10)
 definition.background(context)
 assert(

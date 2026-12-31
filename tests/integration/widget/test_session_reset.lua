@@ -296,7 +296,7 @@ for index, context in ipairs({ first, second }) do
     assert(not panel(context, "home").feed.home)
     assert(panel(context, "radio-home").feed.home, "EdgeTX home is never reset")
 end
-first.editorUiModule.close(first, false)
+first.editorUiModule.close(first)
 first.editorSession, first.editorStash = nil, nil
 first.editorController.restorePreview(first)
 untilState(function()

@@ -1,0 +1,236 @@
+version: 5
+
+# An 8x8 dashboard for trying the largest grid in the simulator.
+
+grid:
+  columns: 8
+  rows: 8
+
+panels:
+  - id: identity
+    type: model-identity
+    col: 0
+    row: 0
+    colSpan: 2
+    rowSpan: 2
+
+  - id: clock
+    type: flight-timer
+    col: 2
+    row: 0
+    colSpan: 2
+    rowSpan: 2
+
+  - id: link
+    type: link-status
+    col: 4
+    row: 0
+    colSpan: 2
+    rowSpan: 2
+    config:
+      visual: none
+
+  - id: arm
+    type: state
+    col: 6
+    row: 0
+    colSpan: 1
+    rowSpan: 1
+    config:
+      entries:
+        - label: ARM
+          states:
+            - switch: SF^
+              text: SAFE
+            - switch: SFv
+              text: ARMED
+              background: active
+
+  - id: transmitter
+    type: tx-battery
+    col: 7
+    row: 0
+    colSpan: 1
+    rowSpan: 1
+
+  - id: quality
+    type: metric
+    col: 6
+    row: 1
+    colSpan: 1
+    rowSpan: 1
+    config:
+      metrics:
+        - source: "RQly"
+          label: LQ
+          unit: "%"
+          precision: 0
+
+  - id: charge
+    type: metric
+    col: 7
+    row: 1
+    colSpan: 1
+    rowSpan: 1
+    config:
+      metrics:
+        - source: "Bat%"
+          label: BAT
+          unit: "%"
+          precision: 0
+
+  - id: receiver
+    type: rx-battery
+    col: 0
+    row: 2
+    colSpan: 2
+    rowSpan: 2
+    config:
+      source: RxBt
+      visual: none
+
+  - id: signal
+    type: metric
+    col: 2
+    row: 2
+    colSpan: 1
+    rowSpan: 2
+    config:
+      metrics:
+        - source: "1RSS"
+          label: RSS1
+          unit: "dB"
+          precision: 0
+
+  - id: signal2
+    type: metric
+    col: 3
+    row: 2
+    colSpan: 1
+    rowSpan: 2
+    config:
+      metrics:
+        - source: "2RSS"
+          label: RSS2
+          unit: "dB"
+          precision: 0
+
+  - id: nav
+    type: navigation
+    col: 4
+    row: 2
+    colSpan: 2
+    rowSpan: 2
+    config:
+      source: GPS
+
+  - id: rate
+    type: state
+    col: 6
+    row: 2
+    colSpan: 1
+    rowSpan: 2
+    config:
+      entries:
+        - label: RATE
+          states:
+            - switch: SA^
+              text: LOW
+            - switch: SA-
+              text: MID
+            - switch: SAv
+              text: HIGH
+              background: warning
+
+  - id: flap
+    type: state
+    col: 7
+    row: 2
+    colSpan: 1
+    rowSpan: 2
+    config:
+      entries:
+        - label: FLAP
+          states:
+            - switch: SB^
+              text: UP
+            - switch: SB-
+              text: MID
+            - switch: SBv
+              text: DOWN
+              background: critical
+
+  - id: outputs
+    type: output
+    col: 0
+    row: 4
+    colSpan: 4
+    rowSpan: 4
+
+  - id: trims
+    type: trim-panel
+    col: 4
+    row: 4
+    colSpan: 4
+    rowSpan: 2
+
+  - id: altitude
+    type: metric
+    col: 4
+    row: 6
+    colSpan: 2
+    rowSpan: 1
+    config:
+      metrics:
+        - source: "GAlt"
+          label: ALT
+          unit: "m"
+          precision: 0
+
+  - id: transmitter-wide
+    type: tx-battery
+    col: 6
+    row: 6
+    colSpan: 2
+    rowSpan: 1
+
+  - id: gear
+    type: state
+    col: 4
+    row: 7
+    colSpan: 2
+    rowSpan: 1
+    config:
+      entries:
+        - label: GEAR
+          states:
+            - switch: SC^
+              text: DOWN
+            - switch: SCv
+              text: UP
+              background: active
+
+  - id: pack
+    type: metric
+    col: 6
+    row: 7
+    colSpan: 1
+    rowSpan: 1
+    config:
+      metrics:
+        - source: "RxBt"
+          label: PACK
+          unit: "V"
+          precision: 1
+
+  - id: speed
+    type: metric
+    col: 7
+    row: 7
+    colSpan: 1
+    rowSpan: 1
+    config:
+      metrics:
+        - source: "GSpd"
+          label: SPD
+          precision: 0

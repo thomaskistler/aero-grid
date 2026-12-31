@@ -63,9 +63,13 @@ local function shown(context, state)
         and not context.runtimeFailed
 end
 
---- While editing the button stays visible but passes touches to the editor.
+local function editing(state)
+    return state.handlers.editing and state.handlers.editing()
+end
+
+--- While editing the button opens the grid size picker instead of the menu.
 local function enabled(context, state)
-    return shown(context, state) and not (state.handlers.editing and state.handlers.editing())
+    return shown(context, state) and not editing(state)
 end
 
 local function setVisible(state, visible)
@@ -243,8 +247,9 @@ end
 function menu.ensure(context, dimensions, handlers)
     local size = dimensions.h
     local radius = math.min(context.theme.spacing.radius, math.floor(size / 2))
-    local name = "aerogrid-mark-" .. (context.theme.light and "light-" or "") .. size .. ".png"
-    local path = handlers.iconPath or ((context.path or "/WIDGETS/AeroGrid/") .. "assets/" .. name)
+    local name = (context.theme.light and "light-" or "") .. size .. ".png"
+    local assets = (context.path or "/WIDGETS/AeroGrid/") .. "assets/aerogrid-mark-"
+    local path = handlers.iconPath or (assets .. name)
     local color = backgroundColor(context)
     local state = context.aerogridMenu
     local created = false
@@ -325,6 +330,25 @@ function menu.ensure(context, dimensions, handlers)
         w = size,
         h = size,
     })
+    -- The gear mark is built on first edit and swapped in, so toggling editing
+    -- never rebuilds the button.
+    local edit = editing(state) or false
+    if edit and not state.editImage then
+        state.editImage = lvgl.image(state.root, {
+            x = 0,
+            y = 0,
+            w = size,
+            h = size,
+            file = handlers.iconPath or (assets .. "edit-" .. name),
+            fill = false,
+        })
+        state.editShown = nil
+    end
+    if state.editImage and state.editShown ~= edit then
+        lvgl.show(edit and state.editImage or state.image)
+        lvgl.hide(edit and state.image or state.editImage)
+        state.editShown = edit
+    end
     local filename = handlers.modelFilename()
     if state.modelFilename ~= filename or not handlers.fullscreen() then
         menu.close(context)
@@ -342,8 +366,36 @@ function menu.sync(context)
     end
 end
 
+local function hitButton(state, point)
+    return point and point.x >= 0 and point.y >= 0 and point.x < state.w and point.y < state.h
+end
+
+--- While editing, a tap on the button asks the editor for the grid size.
+--- Other touches pass through, so panels under the button can still be dragged.
+local function handleEditing(context, state, event, touch)
+    if not shown(context, state) then
+        return false
+    end
+    if matches(event, "EVT_TOUCH_FIRST") then
+        state.press = hitButton(state, touch) and context.gesture.track(nil, event, touch) or nil
+        return false
+    end
+    if context.gesture.touch(event) and state.press then
+        local tap
+        state.press, tap = context.gesture.track(state.press, event, touch)
+        if hitButton(state, tap) and state.handlers.gridSize then
+            state.press = nil
+            return state.handlers.gridSize() == true
+        end
+    end
+    return false
+end
+
 function menu.handle(context, event, touch)
     local state = context.aerogridMenu
+    if state and editing(state) then
+        return handleEditing(context, state, event, touch)
+    end
     if not state or not valid(context, state, state.generation) then
         return false
     end
@@ -385,7 +437,7 @@ function menu.handle(context, event, touch)
         return true
     end
     local function hit(point)
-        return point and point.x >= 0 and point.y >= 0 and point.x < state.w and point.y < state.h
+        return hitButton(state, point)
     end
     if matches(event, "EVT_TOUCH_FIRST") then
         state.press = hit(touch) and context.gesture.track(nil, event, touch) or nil

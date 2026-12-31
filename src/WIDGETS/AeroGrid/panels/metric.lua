@@ -186,6 +186,11 @@ end
 
 -- Ticks between reads of the supporting row.
 local SUPPORT_INTERVAL = 100
+-- Slots a refresh takes, from peak mocked-VM counts at about 500 instructions
+-- per slot: one to read the reading, one more to read the supporting row, two
+-- more to repaint, and a relayout, which tries a second layout around the menu
+-- button's corner.
+local SUPPORT_SLOTS, APPLY_SLOTS, RELAYOUT_SLOTS, CORNER_SLOTS = 1, 2, 9, 3
 
 local function readingText(entry, feed)
     local caption = captionOf(entry)
@@ -568,52 +573,90 @@ function metric.apply(context, drawn)
     end
 end
 
---- Advance the panel, repainting only when something drawn changed.
+--- Advance the panel, repainting only when something drawn changed. A
+--- relayout costs several slots, so a turn granted less asks for a larger one.
 ---@param context AeroGridMetricContext
-function metric.refresh(context)
+---@param granted? integer
+function metric.refresh(context, _, granted)
     if not context.feed then
         return
     end
+    local relayout = false
     local digits = metric.digitsFor(context)
     if digits ~= context.sampleDigits then
-        context.sampleDigits = digits
-        context.sample = metric.widestSample(context.settings, digits)
-        metric.update(context, context.rect)
-        context.rendered = nil
+        relayout = true
     end
     local supporting = context.layout.supporting
     local now = context.clock and context.clock()
-    if supporting and (not now or not context.supportDue or now >= context.supportDue) then
+    local supportDue = supporting and (not now or not context.supportDue or now >= context.supportDue)
+    if supportDue and granted and granted < 1 + SUPPORT_SLOTS then
+        context.refreshCost = 1 + SUPPORT_SLOTS
+        return nil, true, granted
+    end
+    local first, second, width, captions, unit
+    if supportDue then
         -- Maximums and secondary sensors change slowly, so the supporting row is
         -- read once a second. Its text area only grows, so a changed value
         -- replaces the text without a relayout.
-        local first = metric.detailText(context)
-        local second = context.metrics[3] and metric.secondaryText(context) or nil
-        local unit = context.suppressSensorUnit and "" or context.settings.unit
+        first = metric.detailText(context)
+        second = context.metrics[3] and metric.secondaryText(context) or nil
+        unit = context.suppressSensorUnit and "" or context.settings.unit
         if unit == "" and not context.suppressSensorUnit then
             unit = context.feed.unitText or ""
         end
         local builder, font = context.themeBuilder, context.fonts.label
-        local width = math.max(builder.measureText(font, first), second and builder.measureText(font, second) or 0)
-        local captions = captionOf(context.metrics[2]) .. "\n" .. captionOf(context.metrics[3])
+        width = math.max(builder.measureText(font, first), second and builder.measureText(font, second) or 0)
+        captions = captionOf(context.metrics[2]) .. "\n" .. captionOf(context.metrics[3])
         if supporting.captions ~= captions or width > (supporting.width or -1) or context.unitText ~= unit then
+            relayout = true
+        end
+    end
+    if relayout and granted then
+        local reserved = context.area.frame and context.area.frame.reserved
+        local cost = RELAYOUT_SLOTS + (reserved and reserved.side and CORNER_SLOTS or 0)
+        if granted < cost then
+            context.refreshCost = cost
+            return nil, true, granted
+        end
+    end
+    if digits ~= context.sampleDigits then
+        context.sampleDigits = digits
+        context.sample = metric.widestSample(context.settings, digits)
+    end
+    if first then
+        if relayout then
             supporting[1], supporting[2] = first, second
             supporting.captions, supporting.width = captions, width
             context.unitText = unit
             if context.unit then
                 context.unit:set({ text = unit })
             end
-            metric.update(context, context.rect)
-            context.rendered = nil
         end
         context.supportDue = now and now + SUPPORT_INTERVAL
         context.rangeLine = first
         context.secondaryLine = second or ""
     end
+    if relayout then
+        metric.update(context, context.rect)
+        context.rendered = nil
+    end
     local changed, drawn = context.primitives.changed(context, metric.render)
+    local cost = 1 + (first and SUPPORT_SLOTS or 0) + APPLY_SLOTS
+    if changed and granted and granted < cost then
+        context.rendered = nil
+        context.refreshCost = cost
+        return nil, true, granted
+    end
     if changed then
         metric.apply(context, drawn)
     end
+    -- A reading that just moved will likely move again, and the supporting row
+    -- is read again once due, so the next refresh is charged for both.
+    cost = 1 + (changed and APPLY_SLOTS or 0)
+    if supporting and (not now or now + metric.refreshInterval >= context.supportDue) then
+        cost = cost + SUPPORT_SLOTS
+    end
+    context.refreshCost = cost > 1 and cost or nil
 end
 
 --- Convert a reading into a 0..1 fraction of the configured range.
