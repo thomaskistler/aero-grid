@@ -245,7 +245,7 @@ For custom palettes, see <a href="#theme-files">Theme files</a>.</p>
 </ul>
 <p>A user layout with the selected name takes precedence over a bundled layout of the same name. The user folder is outside the widget folder, so a widget update does not replace user layouts. The editor accepts names of 1–24 letters, digits, <code>_</code> or <code>-</code>; <code>Empty</code> is reserved for the blank screen. Use that name as the filename stem. If loading a candidate fails, AeroGrid can try its backup, the bundled file of that name, then the bundled default and its backup.</p>
 <h2 id="document-structure">Document structure</h2>
-<p>A new layout should use version 5 and exactly a 4 × 4 grid. <code>col</code> and <code>row</code> are zero-based; spans count grid cells. The cell at the upper left is <code>(0, 0)</code>.</p>
+<p>A new layout should use version 5 and a 4 × 4, 6 × 6, or 8 × 8 grid. <code>col</code> and <code>row</code> are zero-based; spans count grid cells. The cell at the upper left is <code>(0, 0)</code>.</p>
 <table>
 <thead>
 <tr>
@@ -266,7 +266,7 @@ For custom palettes, see <a href="#theme-files">Theme files</a>.</p>
 <td><code>grid</code></td>
 <td>mapping</td>
 <td>yes</td>
-<td>Must contain <code>columns: 4</code> and <code>rows: 4</code>. Other grid dimensions are rejected.</td>
+<td><code>columns</code> and <code>rows</code> must both be <code>4</code>, both <code>6</code>, or both <code>8</code>. Other grid dimensions are rejected. An 8 × 8 grid needs a screen at least 480 pixels wide.</td>
 </tr>
 <tr>
 <td><code>panels</code></td>
@@ -321,25 +321,25 @@ For custom palettes, see <a href="#theme-files">Theme files</a>.</p>
 <td><code>col</code></td>
 <td>integer</td>
 <td>yes</td>
-<td>Starting column, 0–3.</td>
+<td>Starting column, from 0 to <code>grid.columns - 1</code>.</td>
 </tr>
 <tr>
 <td><code>row</code></td>
 <td>integer</td>
 <td>yes</td>
-<td>Starting row, 0–3.</td>
+<td>Starting row, from 0 to <code>grid.rows - 1</code>.</td>
 </tr>
 <tr>
 <td><code>colSpan</code></td>
 <td>integer</td>
 <td>yes</td>
-<td>Positive width in cells; must fit within column 4 and be supported by the panel.</td>
+<td>Positive width in cells; must fit within the grid and be supported by the panel.</td>
 </tr>
 <tr>
 <td><code>rowSpan</code></td>
 <td>integer</td>
 <td>yes</td>
-<td>Positive height in cells; must fit within row 4 and be supported by the panel.</td>
+<td>Positive height in cells; must fit within the grid and be supported by the panel.</td>
 </tr>
 <tr>
 <td><code>config</code></td>
@@ -349,7 +349,7 @@ For custom palettes, see <a href="#theme-files">Theme files</a>.</p>
 </tr>
 </tbody>
 </table>
-<p>A placement must fit the 4 × 4 grid: <code>col + colSpan &lt;= 4</code> and <code>row + rowSpan &lt;= 4</code>. Placements may touch edges but may not occupy the same cell. If two placements overlap, the first valid placement in the sequence wins and the later one is dropped. A panel must also support its exact span, written as <code>&lt;colSpan&gt;x&lt;rowSpan&gt;</code> (for example, <code>2x1</code>); the word <code>any</code> in a panel's span list accepts every in-bounds span.</p>
+<p>A placement must fit the selected grid: <code>col + colSpan &lt;= grid.columns</code> and <code>row + rowSpan &lt;= grid.rows</code>. Placements may touch edges but may not occupy the same cell. If two placements overlap, the first valid placement in the sequence wins and the later one is dropped. A panel must also support its exact span, written as <code>&lt;colSpan&gt;x&lt;rowSpan&gt;</code> (for example, <code>2x1</code>); the word <code>any</code> in a panel's span list accepts every in-bounds span.</p>
 <p>Panel IDs and types are case-sensitive. Unknown top-level keys and extra placement keys are preserved rather than rejected. In contrast, a key inside <code>config</code> that the panel does not declare is reported as an unknown setting; spelling and case must match exactly.</p>
 <h2 id="flight-debrief">Flight debrief</h2>
 <p><code>debrief.size</code> selects one size for every tile: <code>compact</code> (2 × 2) or <code>wide</code>
@@ -394,7 +394,7 @@ For compatibility behavior, see
 <a href="../../user-guide/model-settings/#older-layouts">Older layouts</a>.
 Custom State conditions remain independent.</p>
 <h2 id="validation-and-errors">Validation and errors</h2>
-<p>The loader parses and validates a candidate before building panels. Unsupported YAML syntax, an unsupported schema version, a missing or non-4×4 grid, a non-sequence <code>panels</code> value, or the unsupported layout-level <code>theme</code> key makes the candidate invalid; AeroGrid reports the load problem and may recover using the next backup or bundled candidate. Versions 1–4 are migrated to version 5 in memory. Existing panel, Navigation, and legacy arm settings are retained. Version 4 detection settings remain available for migration to Model settings. Save writes version 5 without deleting retained legacy arm conditions. Write version 5 for new files.</p>
+<p>The loader parses and validates a candidate before building panels. Unsupported YAML syntax, an unsupported schema version, a missing or unsupported grid, a non-sequence <code>panels</code> value, or the unsupported layout-level <code>theme</code> key makes the candidate invalid; AeroGrid reports the load problem and may recover using the next backup or bundled candidate. Versions 1–4 are migrated to version 5 in memory. Existing panel, Navigation, and legacy arm settings are retained. Version 4 detection settings remain available for migration to Model settings. Save writes version 5 without deleting retained legacy arm conditions. Write version 5 for new files.</p>
 <p>An invalid panel entry is rejected without preventing other valid entries from loading. This includes a non-mapping entry, an unsafe or duplicate ID, an unknown panel type, invalid placement values, a placement outside the grid, an overlap, or a span the panel does not support. The failed panel is dropped and its reason is reported. When overlaps occur, the earlier accepted entry remains.</p>
 <p>Missing or wrong-typed panel settings and invalid choice values fall back to
 their defaults, with a warning where appropriate. Nested entries and
@@ -419,7 +419,7 @@ rather than relying on fallback behavior.</p>
 <h2 id="panels">Panels</h2>
 <p>Omitted settings use their listed defaults. “Unset” means the setting has no schema default and stays unset unless specified. Numeric constraints in the tables are the drawer's declared bounds/steps or, when explicitly noted, the panel's runtime validation. All choice values are the YAML values, even if the drawer displays a friendlier choice label.</p>
 <h3 id="chart"><code>chart</code></h3>
-<p>Drawer title: <strong>Chart</strong> · <a href="../../panels/chart/">drawer settings and behavior</a> · Supported spans: <code>2x1</code>, <code>3x1</code>, <code>4x1</code>, <code>2x2</code>, <code>3x2</code>, <code>4x2</code>, <code>3x3</code>, <code>4x3</code>, <code>4x4</code>.</p>
+<p>Drawer title: <strong>Chart</strong> · <a href="../../panels/chart/">drawer settings and behavior</a> · Supported spans: at least 2 columns, with at least as many columns as rows, up to <code>8x8</code>.</p>
 <table>
 <thead>
 <tr>
@@ -766,7 +766,7 @@ flight-active logical switch and EdgeTX Special Functions. See
     critical: 60
 </code></pre>
 <h3 id="host-diagnostics"><code>host-diagnostics</code></h3>
-<p>Drawer title: <strong>Host diagnostics</strong> · <a href="../../panels/host-diagnostics/">drawer settings and behavior</a> · Supported spans: <code>2x2</code>, <code>3x2</code>, <code>4x2</code>, <code>2x3</code>, <code>3x3</code>, <code>4x3</code>, <code>2x4</code>, <code>3x4</code>, <code>4x4</code>.</p>
+<p>Drawer title: <strong>Host diagnostics</strong> · <a href="../../panels/host-diagnostics/">drawer settings and behavior</a> · Supported spans: at least 2 columns and 2 rows, up to <code>8x8</code>.</p>
 <table>
 <thead>
 <tr>
@@ -1935,7 +1935,7 @@ panels:
 </code></pre>
 <h2 id="tips-for-ai-agents">Tips for AI agents</h2>
 <ul>
-<li>Emit <code>version: 5</code>, the exact 4 × 4 grid, and a <code>panels</code> sequence. Use the schema and keys on this page; cross-reference drawer descriptions via the linked panel page.</li>
+<li>Emit <code>version: 5</code>, a 4 × 4, 6 × 6, or 8 × 8 grid, and a <code>panels</code> sequence. Use the schema and keys on this page; cross-reference drawer descriptions via the linked panel page.</li>
 <li>Place panels only at supported spans, within bounds, and without overlap. Give every panel a unique safe <code>id</code>.</li>
 <li>Use the exact <code>type</code> and <code>config</code> key spellings. Omit optional keys to take defaults; don't invent aliases or include unknown keys.</li>
 <li>Honor nested sequence constraints and all cross-field rules, especially source requirements and threshold ordering.</li>

@@ -209,17 +209,15 @@
    appears in the top-left corner.</li>
 <li>Tap <strong>AeroGrid → UI setup</strong> to start editing, even on an Empty dashboard.
    You can also long-press a panel again.
-   <strong>Enter</strong> also starts editing. A <strong>gear</strong>
-   icon appears in the top-right corner of each panel.</li>
+   <strong>Enter</strong> also starts editing.</li>
 </ol>
 <p><strong>AeroGrid → Model settings</strong> opens shared model settings without
 entering layout edit mode. Changes save automatically, independently of layout
-<strong>Save/Save as...</strong>. The host menu is hidden while editing so it does not
-cover panel resize corners.</p>
+<strong>Save/Save as...</strong>.</p>
 <p>See <a href="../model-settings/">Model settings</a> for shared arming, flight detection,
 flight-status output, and the Session reset switch. Session reset preserves
 unsaved layout edits and does not close an open Model settings page.</p>
-<p><img alt="Editor showing panel gears and the add-panel tile" src="../../assets/editor/overview.png" /></p>
+<p><img alt="Editor showing panels and the add-panel tile" src="../../assets/editor/overview.png" /></p>
 <table>
 <thead>
 <tr>
@@ -242,22 +240,27 @@ unsaved layout edits and does not close an open Model settings page.</p>
 </tr>
 <tr>
 <td>Resize</td>
-<td>Drag the top-left, bottom-left, or bottom-right corner. The opposite corner stays fixed.</td>
+<td>Drag from near a corner. The opposite corner stays fixed.</td>
 </tr>
 <tr>
 <td>Configure</td>
-<td>Tap the <strong>gear</strong> in the top-right corner.</td>
+<td>Tap the panel.</td>
 </tr>
 <tr>
 <td>Remove</td>
-<td>Open the gear, then choose <strong>Remove panel</strong>. Removal is immediate.</td>
+<td>Tap the panel, then choose <strong>Remove panel</strong>. Removal is immediate.</td>
 </tr>
 </tbody>
 </table>
-<p>Panels snap to the 4 × 4 layout grid. Moves and sizes must fit without
+<p>Panels snap to the layout grid: <strong>4 × 4</strong>, <strong>6 × 6</strong>, or <strong>8 × 8</strong>. Moves and sizes must fit without
 overlapping other panels. The <strong>+ panel</strong> disappears when there is no free
 cell. There are no grid lines or resize handles: drag the corners directly.
 Moving and resizing require touch.</p>
+<p>While editing, the AeroGrid icon shows a gear. Tap it to change the whole
+layout's grid. Panels keep their cell positions and spans, so a
+larger grid makes existing panels smaller. Before choosing a smaller grid,
+move or resize any panels that would fall outside it. Grid changes stay in
+your draft until you save; existing layouts remain 4 × 4.</p>
 <h2 id="configure-panels">Configure panels</h2>
 <p>Use the native choices, toggles, number controls, and text keyboard in the
 settings dialog. Sources, switches, and timers use EdgeTX pickers.</p>
