@@ -33,7 +33,9 @@ end
 fstat = function(path)
     return files[path] and { size = #files[path] } or nil
 end
-mkdir = function() end
+mkdir = function()
+    return 0
+end
 io = {
     open = function(path, mode)
         return (mode == "w" or files[path]) and { path = path } or nil

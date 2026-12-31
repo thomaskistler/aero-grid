@@ -3,6 +3,8 @@
 --- Records the layout's post-flight debrief: at each flight end, the flight
 --- slice of every debrief series is copied from the history into chart pixel
 --- columns, with its statistic, worst threshold level and per-column levels.
+--- Pauses in the flight leave gaps, and arming and disarming inside it are
+--- kept as markers, as on the Chart panel.
 --- Only the latest debrief is kept, in memory, until the model is armed with
 --- no flight in progress.
 local debrief = { UNITS_PER_SLOT = 1 }
@@ -15,7 +17,16 @@ local NAMES = { [0] = "normal", "warning", "critical" }
 -- Column times are flight ticks times pixels, which must stay within int32.
 local TIME_LIMIT = 0x3fffffff
 
-function debrief.new(env, support, runtime)
+--- The flight's pauses, in place of the history's recording breaks, so its
+--- columns place pause gaps as the Chart panel's do.
+local pauses = {}
+pauses.__index = pauses
+
+function pauses:recordingBreak(_, index)
+    return self.stamps[index]
+end
+
+function debrief.new(env, support, runtime, submit)
     return setmetatable({
         id = "debrief",
         revision = 0,
@@ -26,6 +37,9 @@ function debrief.new(env, support, runtime)
         env = env,
         support = support,
         runtime = runtime,
+        submit = submit,
+        -- Counts every time the latest debrief is replaced or cleared.
+        generation = 0,
     }, debrief)
 end
 
@@ -36,13 +50,20 @@ local function settled(history, session)
     return (start and not finish) and last - 1 or last
 end
 
---- The newest flight started before recording time `at`, and whether it was
---- still in progress then.
-local function before(history, session, at)
+--- The newest flight before an arming, and whether it was still in progress.
+--- Service-clock stamps distinguish boundaries on a paused recording tick.
+local function before(history, session, at, stamp)
     for index = session.flightLast, session.flightFirst, -1 do
-        local start, finish = history:flight(session, index)
-        if start and start < at then
-            return index, not finish or finish >= at
+        local start, finish, _, _, startedAt, header = history:flight(session, index)
+        local earlier = start and start < at
+        if startedAt and stamp then
+            earlier = startedAt < stamp
+        end
+        if earlier then
+            if header and stamp then
+                return index, header.observedAt >= stamp
+            end
+            return index, not finish or finish >= at, not finish
         end
     end
     return session.flightFirst - 1, false
@@ -60,7 +81,10 @@ function debrief:configure(section, widths)
     self.job, self.tiles, self.widths, self.feeds = nil, {}, widths, {}
     self.history, self.session, self.count = history, nil, 0
     if not history or not section then
-        self.latest = nil
+        self.latest, self.generation = nil, self.generation + 1
+        if self.saving then
+            self.saving.result = nil
+        end
         if history then
             history:releaseDebrief()
         end
@@ -81,6 +105,9 @@ function debrief:configure(section, widths)
         -- Save keeps the cursor, so a finished flight is still captured.
         if session ~= attached then
             self.handled, self.armSeen = settled(history, session), nil
+            if self.saving then
+                self.saving.result = nil
+            end
         end
         self.session = session
         -- A capture a Save interrupted starts over with the saved debrief.
@@ -95,8 +122,22 @@ function debrief:result()
     return self.latest
 end
 
+function debrief:saveProgress()
+    local saving = self.saving
+    return saving and saving.result and saving.job.progress // 5 * 5 or nil
+end
+
+--- Drop the latest debrief: its bar goes and an unsaved flight is gone.
+function debrief:dismiss()
+    self.latest, self.generation = nil, self.generation + 1
+end
+
 function debrief:resetSession()
     self.latest, self.job, self.armSeen = nil, nil, nil
+    self.generation = self.generation + 1
+    if self.saving then
+        self.saving.result = nil
+    end
     -- Flights the history has not reset yet are never captured.
     self.handled = self.session and settled(self.history, self.session) or 0
 end
@@ -124,7 +165,8 @@ local function civilFromDays(days)
 end
 
 --- The clock reading `age` seconds before `now`, a getDateTime() table.
----@return table? date year, mon, day, hour, min; nil without a clock.
+---@return table? date year, mon, day, hour, min, sec; nil without a clock or
+--- when the clock looks unset (a year before 2024).
 function debrief.dateBefore(now, age)
     if type(now) ~= "table" or type(now.year) ~= "number" then
         return nil
@@ -133,25 +175,36 @@ function debrief.dateBefore(now, age)
     local days = daysFromCivil(now.year, now.mon or 1, now.day or 1) + seconds // 86400
     seconds = seconds % 86400
     local year, month, day = civilFromDays(days)
-    return { year = year, mon = month, day = day, hour = seconds // 3600, min = seconds % 3600 // 60 }
-end
-
---- Flight number, model name and start date for the debrief header. The date
---- counts back from the radio clock by the service-clock time since the
---- flight's start, which keeps running while recording pauses.
-local function header(self, now, startedAt)
-    local env, flight = self.env, self.runtime.byId.flight
-    local state = flight and flight.state and flight:state()
-    local info = env.getInfo and env.getInfo()
-    local date = env.getDateTime and env.getDateTime()
+    if year < 2024 then
+        return nil
+    end
     return {
-        flight = state and state.countAvailable and state.displayCount or nil,
-        model = type(info) == "table" and info.name or nil,
-        started = startedAt and debrief.dateBefore(date, math.max(0, now - startedAt) // 100) or nil,
+        year = year,
+        mon = month,
+        day = day,
+        hour = seconds // 3600,
+        min = seconds % 3600 // 60,
+        sec = seconds % 60,
     }
 end
 
-local function begin(self, index, start, finish, now, startedAt)
+--- Use only the broker's end snapshot, even if capture starts much later.
+--- Service-clock time includes recording pauses and completion grace.
+local function header(frozen)
+    if not frozen then
+        return {}
+    end
+    local startedAt = frozen.startedAt
+    return {
+        identity = frozen.identity,
+        flight = frozen.flight,
+        model = frozen.model,
+        started = startedAt and debrief.dateBefore(frozen.date, math.max(0, frozen.observedAt - startedAt) // 100)
+            or nil,
+    }
+end
+
+local function begin(self, index, start, finish, frozen)
     local telemetry = self.runtime.byId.telemetry
     local widest = 1
     for _, width in ipairs(self.widths) do
@@ -162,21 +215,110 @@ local function begin(self, index, start, finish, now, startedAt)
         scale = scale * 2
     end
     -- The previous debrief is released first to keep the peak heap down.
-    self.latest = nil
+    self.latest, self.generation = nil, self.generation + 1
+    local session = self.session
     self.job = {
         history = self.history,
+        session = session,
         index = index,
         start = start,
         finish = finish,
         scale = scale,
+        widest = widest,
         window = (finish - start) // scale + 1,
         thresholds = telemetry and telemetry:thresholdMap() or {},
         level = telemetry and telemetry.level,
-        header = header(self, now, startedAt),
+        header = header(frozen),
+        -- Pauses and arm boundaries are collected before the series.
+        phase = "pauses",
+        stamps = {},
+        geometry = {},
         tile = 1,
         position = 0,
         tiles = {},
     }
+end
+
+--- Columns of a `width` pixel plot of the flight. Pause gaps are as wide as
+--- where the Chart panel's automatic window settles for the flight; the
+--- flight and its gaps then fill the plot. Too many pauses overflow it, as on
+--- the Chart panel.
+local function plot(self, job, width)
+    local columns = self.runtime.chartColumns
+    local geometry = job.geometry[width]
+    if not geometry then
+        local count = #job.stamps
+        local gap = columns.autoGap(columns.autoFit(width, job.finish - job.start, count))
+        local room = math.max(1, width - count * gap)
+        geometry = { (job.window * width + room - 1) // room, gap }
+        job.geometry[width] = geometry
+    end
+    return columns.new(width, geometry[1], job.recording, { passive = true, breakWidth = geometry[2] })
+end
+
+--- One unit of preparation: finding the flight's first pause or arm
+--- boundary, reading a pause, or building every distinct-width plot and
+--- placing all its arm markers. Pauses inside the flight become flight times.
+--- Arming and disarming strictly inside it become marker keys per plot width
+--- with `columns.mark`, as on the Chart panel; tiles draw them as is.
+local function prepare(self, job)
+    local history, session, columns = self.history, job.session, self.runtime.chartColumns
+    local phase = job.phase
+    if phase == "pauses" then
+        -- The Chart panel's own search of the recording breaks.
+        local probe = columns.new(1, 1, { history = history, session = session }, { passive = true })
+        job.cursor, job.phase = probe:gapCount(job.start) + 1, "pause"
+        return
+    elseif phase == "arms" then
+        -- The first boundary after the flight start.
+        local low, high = job.low, job.high
+        if low >= high then
+            job.cursor, job.phase = low, "arm"
+            return
+        end
+        local middle = (low + high) // 2
+        local at = history:armBoundary(session, middle)
+        if at == nil or at > job.start then
+            job.high = middle
+        else
+            job.low = middle + 1
+        end
+        return
+    end
+    local index = job.cursor
+    if phase == "pause" then
+        job.cursor = index + 1
+        local at = index <= (session.resumeLast or 0) and history:recordingBreak(session, index)
+        if at and at <= job.finish then
+            job.stamps[#job.stamps + 1] = (at - job.start) // job.scale
+            return
+        end
+        job.recording = {
+            history = setmetatable({ stamps = job.stamps }, pauses),
+            session = { resumeFirst = 1, resumeLast = #job.stamps, resumeRevision = 0 },
+        }
+        job.phase, job.low, job.high = "arms", session.armFirst or 1, (session.armLast or 0) + 1
+        return
+    end
+    local marks = {}
+    for _, width in ipairs(self.widths) do
+        if not marks[width] then
+            local store = plot(self, job, width)
+            local pass = { marked = {}, markerColumns = {} }
+            for boundary = index, session.armLast or 0 do
+                local at, armed = history:armBoundary(session, boundary)
+                -- Recording time alone decides: a cycle while recording is
+                -- paused at the flight's start or end is not marked.
+                if not at or at >= job.finish then
+                    break
+                end
+                local pixel = store:pixel((at - job.start) // job.scale, armed == false)
+                columns.mark(pass, pixel, width, armed, true)
+            end
+            marks[width] = pass.markerColumns
+        end
+    end
+    job.phase, job.marks = nil, marks
 end
 
 --- Start the next series, or return nil when every series is done.
@@ -201,7 +343,7 @@ local function nextSeries(self, job)
                     strict = spec.strict,
                 },
                 level = "normal",
-                columns = self.runtime.chartColumns.new(self.widths[job.tile], job.window, nil, { passive = true }),
+                columns = plot(self, job, self.widths[job.tile]),
                 levels = {},
             }
             local tiles = job.tiles
@@ -265,27 +407,39 @@ local function levelOf(job, spec, value)
 end
 
 --- Add one sample at flight time `at` (scaled ticks) to the pixel columns.
-local function sample(job, series, at, value, connected)
+--- A value after a pause in the flight follows a pause gap, with a connector
+--- only if it was `resumed` straight from the value before the pause.
+local function sample(job, series, at, value, connected, resumed)
     local store = series.result.columns
     local spec, levels = series.spec, series.result.levels
-    local last = series.lastAt
-    store:sample(at, value, not connected, false, 0)
-    if not connected and last then
+    local last, lastGaps = series.lastAt, series.lastGaps or 0
+    local gaps = store:gapCount(at)
+    local paused = gaps > lastGaps
+    if paused and last and not resumed then
+        -- Telemetry was missing next to the pause, as the Chart panel saw it.
+        store:record(at, nil, true, false, lastGaps)
+    end
+    store:sample(at, value, not connected, paused, gaps)
+    if not connected and not paused and last then
         store:breakAt(at)
     end
     -- A level holds with its value, so a held value shades every column up to
-    -- the next entry, not only the column where it began.
+    -- the next entry, not only the column where it began. Shading stays within
+    -- the plot, which pause gaps can overflow; the worst level covers the flight.
+    local width = store.width
     local from = connected and last and series.lastLevel or 0
     if from > 0 then
-        for slot = store:bucketOf(last, 0) + 2, store:bucketOf(at, 0) do
+        for slot = store:bucketOf(last, lastGaps) + 2, math.min(width, store:bucketOf(at, gaps)) do
             levels[slot] = math.max(levels[slot] or 0, from)
         end
     end
     local level = levelOf(job, spec, value)
-    series.lastAt, series.lastValue, series.lastLevel = at, value, level
+    series.lastAt, series.lastValue, series.lastLevel, series.lastGaps = at, value, level, gaps
     if level > 0 then
-        local slot = store:bucketOf(at, 0) + 1
-        levels[slot] = math.max(levels[slot] or 0, level)
+        local slot = store:bucketOf(at, gaps) + 1
+        if slot <= width then
+            levels[slot] = math.max(levels[slot] or 0, level)
+        end
         series.worst = math.max(series.worst, level)
     end
 end
@@ -342,9 +496,9 @@ local function work(self, job, series)
         return false
     end
     local index = series.index
-    local at, value, broken = nil, nil, nil
+    local at, value, broken, resumed = nil, nil, nil, nil
     if index then
-        at, value, broken = self.history:point(series.feed, index)
+        at, value, broken, resumed = self.history:point(series.feed, index)
     end
     if at == nil then
         return true
@@ -371,7 +525,7 @@ local function work(self, job, series)
         return true
     end
     accumulate(series, at, value, connected)
-    sample(job, series, (at - job.start) // job.scale, value, connected)
+    sample(job, series, (at - job.start) // job.scale, value, connected, resumed)
     return at == job.finish
 end
 
@@ -383,17 +537,27 @@ local function capture(self, slots, used)
     while used < units do
         used = used + 1
         local series = job.series
-        if not series then
+        if job.phase then
+            prepare(self, job)
+        elseif not series then
             if not nextSeries(self, job) then
                 self.job = nil
                 local header = job.header
-                self.latest = {
+                local result = {
                     duration = job.finish - job.start,
                     tiles = reported(job.tiles),
+                    marks = job.marks,
+                    identity = header.identity,
                     flight = header.flight,
                     model = header.model,
                     started = header.started,
                 }
+                if self.submit then
+                    self.latest = nil
+                    self.saving = { result = result, job = self.submit(result) }
+                else
+                    self.latest, self.generation = result, self.generation + 1
+                end
                 break
             end
         elseif work(self, job, series) then
@@ -412,18 +576,44 @@ function debrief:update(now, slots)
     -- Arming with no flight in progress clears the debrief and skips flights
     -- that ended before; re-arming while a flight is ending continues it.
     local seen, arms = self.armSeen, session.armLast
+    local acknowledged = arms
     if seen and arms > seen then
         for index = math.max(seen + 1, session.armFirst), arms do
-            local at, value = history:armBoundary(session, index)
+            local at, value, stamp = history:armBoundary(session, index)
             if value then
-                local last, flying = before(history, session, at)
+                local last, flying, pending = before(history, session, at, stamp)
+                if pending then
+                    -- Telemetry can observe this arm before history drains
+                    -- the flight's end. Recheck it before capture can begin.
+                    acknowledged = index - 1
+                    break
+                end
                 if not flying then
                     self.latest, self.job, self.handled = nil, nil, math.max(self.handled, last)
+                    self.generation = self.generation + 1
+                    if self.saving then
+                        self.saving.result = nil
+                    end
                 end
             end
         end
     end
-    self.armSeen = arms
+    self.armSeen = acknowledged
+    local saving = self.saving
+    if saving then
+        if not saving.job.done then
+            self.due = now + 1
+            return 1
+        end
+        self.saving = nil
+        if saving.result and not saving.job.cancelled then
+            saving.result.saveAttempted, saving.result.saveError = true, saving.job.error
+            saving.result.savedPath = not saving.job.error and saving.job.filename or nil
+            self.latest, self.generation = saving.result, self.generation + 1
+        end
+        self.due = now + 1
+        return 1
+    end
     local job = self.job
     if job and job.index > session.flightLast then
         self.job, job = nil, nil
@@ -436,7 +626,7 @@ function debrief:update(now, slots)
         if index > session.flightLast then
             return 1
         end
-        local start, finish, _, _, startedAt = history:flight(session, index)
+        local start, finish, _, _, _, frozen = history:flight(session, index)
         if start and not finish then
             return 1
         end
@@ -444,7 +634,7 @@ function debrief:update(now, slots)
         if not start or finish <= start then
             return 1, true
         end
-        begin(self, index, start, finish, now, startedAt)
+        begin(self, index, start, finish, frozen)
         self.due = now
         return capture(self, slots, 1)
     end

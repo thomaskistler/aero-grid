@@ -119,6 +119,14 @@ for _ = 1, 200 do
     callbacks(1)
 end
 assert(view.finished(panel), "the swapped layer must keep drawing")
+local Columns = dashboard.chartColumns
+local function settled(message)
+    local session = panel.columnConsumers[1].recording.session
+    local fit = Columns.autoFit(owner.width, session.elapsed, session.resumeLast - session.resumeFirst + 1)
+    equal(owner.step, fit, message .. ": the settled step is the shared auto fit")
+    equal(owner.map.breakWidth, Columns.autoGap(fit), message .. ": pause gaps match the step")
+end
+settled("one pause")
 local left, right = view.bounds(panel, 1)
 assert(left <= panel.area.x + 1, "earlier data must stay visible after the swap")
 assert(right >= panel.area.x + math.floor(panel.area.w * 0.7), "the swap must keep the newest data")

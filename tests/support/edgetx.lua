@@ -121,6 +121,7 @@ claim("DBLSIZE", LUA_CONSTANTS, "LROT_NUMENTRY(DBLSIZE, FONT(XL))", 5 * 256)
 claim("XXLSIZE", LUA_CONSTANTS, "LROT_NUMENTRY(XXLSIZE, FONT(XXL))", 6 * 256)
 claim("BOLD", LUA_CONSTANTS, "LROT_NUMENTRY(BOLD, FONT(BOLD))", 1 * 256)
 claim("FONT_MASK", FONTS_H, "FONT_MASK", 0x0F00)
+claim("RIGHT", "radio/src/gui/colorlcd/libui/libopenui_defines.h", "RIGHT", 0x08)
 
 -- A widget option type, sharing no numbering with the fonts above.
 claim("STRING", LUA_CONSTANTS, "LROT_NUMENTRY(STRING, WidgetOption::String)", 3)
@@ -134,13 +135,20 @@ claim("SWITCH", LUA_CONSTANTS, "LROT_NUMENTRY(SWITCH, WidgetOption::Switch)", 6)
 --- Reading these out of the wrong set is an easy and expensive mistake: the
 --- `sml` figures are 54, 33, 23, 14 and 10, and adopting them would rescale
 --- every text fitting decision the dashboard makes.
-claim("FONT_HEIGHT", "radio/src/fonts/lvgl/std/", "lv_font_en_{bold_XXL,bold_XL,L,XS,XXS}.c lv_font_t.line_height", {
-    [firmware.XXLSIZE] = 69,
-    [firmware.DBLSIZE] = 40,
-    [firmware.MIDSIZE] = 29,
-    [firmware.SMLSIZE] = 17,
-    [firmware.TINSIZE] = 12,
-})
+claim(
+    "FONT_HEIGHT",
+    "radio/src/fonts/lvgl/std/",
+    "lv_font_en_{bold_XXL,bold_XL,L,STD,XS,XXS}.c lv_font_t.line_height",
+    {
+        [firmware.XXLSIZE] = 69,
+        [firmware.DBLSIZE] = 40,
+        [firmware.MIDSIZE] = 29,
+        [firmware.SMLSIZE] = 17,
+        [firmware.TINSIZE] = 12,
+        -- The standard font, flags 0.
+        [0] = 21,
+    }
+)
 
 --- Baseline offsets of the same font set: pixels from the bottom of a
 --- font's line box up to the baseline its glyphs sit on.
@@ -161,15 +169,22 @@ claim("FONT_HEIGHT", "radio/src/fonts/lvgl/std/", "lv_font_en_{bold_XXL,bold_XL,
 --- Without them, two labels of different sizes can only be aligned by their
 --- tops or their bottoms, and both are wrong: see the test that measures how
 --- wrong.
-claim("FONT_BASE_LINE", "radio/src/fonts/lvgl/std/", "lv_font_en_{bold_XXL,bold_XL,L,XS,XXS}.c lv_font_t.base_line", {
-    [firmware.XXLSIZE] = 15,
-    [firmware.DBLSIZE] = 9,
-    [firmware.MIDSIZE] = 6,
-    [firmware.SMLSIZE] = 4,
-    [firmware.TINSIZE] = 3,
-})
+claim(
+    "FONT_BASE_LINE",
+    "radio/src/fonts/lvgl/std/",
+    "lv_font_en_{bold_XXL,bold_XL,L,STD,XS,XXS}.c lv_font_t.base_line",
+    {
+        [firmware.XXLSIZE] = 15,
+        [firmware.DBLSIZE] = 9,
+        [firmware.MIDSIZE] = 6,
+        [firmware.SMLSIZE] = 4,
+        [firmware.TINSIZE] = 3,
+        [0] = 5,
+    }
+)
 
 local FONT_NAMES = {
+    [0] = "STDSIZE",
     [firmware.TINSIZE] = "TINSIZE",
     [firmware.SMLSIZE] = "SMLSIZE",
     [firmware.MIDSIZE] = "MIDSIZE",
@@ -598,6 +613,7 @@ function support.constants()
     DBLSIZE = firmware.DBLSIZE
     XXLSIZE = firmware.XXLSIZE
     BOLD = firmware.BOLD
+    RIGHT = firmware.RIGHT
     STRING = firmware.STRING
     CHOICE = firmware.CHOICE
     SWITCH = firmware.SWITCH
@@ -1104,10 +1120,8 @@ function support.lvgl()
         end
 
         local heights = firmware.FONT_HEIGHT
-        local height = heights[properties.font and properties.font() or nil]
-        if type(height) ~= "number" then
-            height = heights[firmware.SMLSIZE]
-        end
+        local font = properties.font
+        local height = type(font) == "function" and heights[font()] or heights[font] or heights[firmware.SMLSIZE]
 
         -- firmware: a width of zero, or none at all, is not zero. `parseParam`
         -- turns `w == 0` into `LV_SIZE_CONTENT` (`lua/lua_lvgl_widget.cpp`) and a
@@ -1138,8 +1152,32 @@ function support.lvgl()
         return lines * height, lines
     end
 
+    --- EdgeTX copies `pts` into a C array (LvglWidgetLine::getPts reads
+    --- lua_rawlen points), so later changes to the Lua table don't show.
+    local function copyPoints(properties)
+        -- The firmware copies in C; keep the copy off instruction counts.
+        local hook, mask, count = debug.gethook()
+        debug.sethook()
+        local copy, points = {}, {}
+        for key, value in pairs(properties) do
+            copy[key] = value
+        end
+        for index = 1, rawlen(properties.pts) do
+            local point = properties.pts[index]
+            points[index] = { point[1], point[2] }
+        end
+        copy.pts = points
+        if hook then
+            debug.sethook(hook, mask, count)
+        end
+        return copy
+    end
+
     local function setChecked(object, changes)
         assertUsable(object)
+        if changes.pts then
+            changes = copyPoints(changes)
+        end
         rawset(object, "writes", object.writes + 1)
         checkProperties(object.kind, changes)
         -- EdgeTX v2.12.4 LvglParamFuncOrValue::parse overwrites the registry
@@ -1176,6 +1214,9 @@ function support.lvgl()
     --- thing being measured.
     local function setUnchecked(object, changes)
         assertUsable(object)
+        if changes.pts then
+            changes = copyPoints(changes)
+        end
         for key, value in pairs(changes) do
             object.properties[key] = value
         end
@@ -1198,6 +1239,9 @@ function support.lvgl()
     end
 
     local function newObject(kind, parent, properties)
+        if properties.pts then
+            properties = copyPoints(properties)
+        end
         if validateProperties then
             checkProperties(kind, properties)
         end
@@ -2087,6 +2131,27 @@ function support.radio(hostIo)
     function mkdir(directory)
         os.execute("mkdir -p '" .. directory .. "'")
         return 0
+    end
+
+    --- firmware: `luaDir` returns an iterator over the folder's names, or
+    --- nothing when it can't open the folder. `radio.unreadable[path]`
+    --- stands for a folder that exists but can't be read.
+    function dir(path)
+        if radio.unreadable and radio.unreadable[path] or not os.execute("test -d '" .. path .. "'") then
+            return
+        end
+        local listing = os.tmpname()
+        os.execute("ls -1 '" .. path .. "' > '" .. listing .. "'")
+        local names = {}
+        for line in hostIo.lines(listing) do
+            names[#names + 1] = line
+        end
+        os.remove(listing)
+        local index = 0
+        return function()
+            index = index + 1
+            return names[index]
+        end
     end
 
     local handle = { state = radio }

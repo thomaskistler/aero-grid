@@ -31,7 +31,8 @@ fixture.requeue(context)
 definition.refresh(context)
 assert(flights == 1 and #steps == 4, "small loading stages can share flight's callback")
 assert(grants[1] == 4 and grants[2] == 8 and grants[3] == 4 and grants[4] == 4)
-assert(context.remainingSlots == 11 and context.stage == "panel-build")
+-- Five turns add three whole slots of turn overhead.
+assert(context.remainingSlots == 8 and context.stage == "panel-build")
 local task = context.hostTask
 assert(
     context.scheduler.state(task).spent == 20
@@ -73,7 +74,8 @@ local before = flights
 fixture.requeue(context)
 definition.refresh(context)
 assert(flights == before + 1 and not editor.buildStage)
-assert(context.remainingSlots == context.scheduler.budget.capacity - 13)
+-- Thirteen slots of work plus one whole slot of turn overhead.
+assert(context.remainingSlots == context.scheduler.budget.capacity - 14)
 editor.previewPending = true
 fixture.requeue(context)
 definition.refresh(context)
@@ -177,6 +179,6 @@ for _, layout in ipairs({ "Default", "review-navigation", "review-chart", "Diagn
         assert(settings <= 29, "settings must remain within one callback of the old path")
         assert(editorBuild <= 23, "editor construction must improve on the old full-budget path")
     end
-    host.editorUiModule.close(host, true)
+    host.editorUiModule.close(host)
 end
 assert(measured > 100 and peaks["load/services"] and peaks["load/panel-validate"])

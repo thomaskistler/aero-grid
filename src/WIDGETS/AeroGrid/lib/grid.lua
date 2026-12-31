@@ -20,6 +20,28 @@
 
 local grid = {}
 
+--- The square grid sizes this radio's screen offers. An 8 x 8 cell on a
+--- 320 x 240 screen is too small for a panel's heading and reading.
+---@return integer[]
+function grid.sizes()
+    if type(LCD_W) == "number" and LCD_W < 480 then
+        return { 4, 6 }
+    end
+    return { 4, 6, 8 }
+end
+
+--- Explain why a valid grid size cannot be used on this radio's screen.
+---@param size integer
+---@return string? error
+function grid.sizeError(size)
+    for _, offered in ipairs(grid.sizes()) do
+        if size == offered then
+            return nil
+        end
+    end
+    return size .. " x " .. size .. " grid needs a screen at least 480 pixels wide"
+end
+
 --- Return whether a value is a finite Lua integer representation.
 ---@param value any
 ---@return boolean
@@ -41,6 +63,59 @@ local function axisRect(size, start, span, count, gutter)
     local last = math.floor((start + span) * contentSize / count) + (start + span - 1) * gutter
 
     return first, last - first
+end
+
+--- Find the cell holding `pos` along one axis.
+--- Returns the cell index and whether `pos` is in the gutter after it.
+local function axisCell(size, pos, count, gutter)
+    if pos < 0 or pos >= size then
+        return nil
+    end
+    for index = 0, count - 1 do
+        local first, width = axisRect(size, index, 1, count, gutter)
+        if pos < first + width then
+            return index, false
+        end
+        if index == count - 1 or pos < axisRect(size, index + 1, 1, count, gutter) then
+            return index, true
+        end
+    end
+end
+
+--- Find the grid cell under a zone-relative point.
+--- A point in the gutter after a cell reports that cell with `colGap` or `rowGap` set.
+---@param zone AeroGridZoneSize
+---@param x number
+---@param y number
+---@param columns integer
+---@param rows integer
+---@param gutter integer
+---@return integer? col
+---@return integer? row
+---@return boolean? colGap
+---@return boolean? rowGap
+function grid.cellAt(zone, x, y, columns, rows, gutter)
+    local col, colGap = axisCell(zone.w, x, columns, gutter)
+    local row, rowGap = axisCell(zone.h, y, rows, gutter)
+    if col and row then
+        return col, row, colGap, rowGap
+    end
+end
+
+--- Whether a placement's rectangle covers the point `grid.cellAt` described.
+---@param item AeroGridPlacement
+---@param col integer
+---@param row integer
+---@param colGap boolean
+---@param rowGap boolean
+---@return boolean
+function grid.covers(item, col, row, colGap, rowGap)
+    local lastCol = item.col + item.colSpan - 1
+    local lastRow = item.row + item.rowSpan - 1
+    return col >= item.col
+        and row >= item.row
+        and (col < lastCol or (col == lastCol and not colGap))
+        and (row < lastRow or (row == lastRow and not rowGap))
 end
 
 --- Validate a rectangular placement against grid dimensions.

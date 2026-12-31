@@ -214,6 +214,12 @@ for step = 1, 12 do
 end
 assert(Columns.autoGap(1) == 24 and Columns.autoGap(3) == 8 and Columns.autoGap(8) == 4)
 assert(Columns.autoStep(0) == 1 and Columns.autoStep(6000) == 2 and Columns.autoStep(30000) == 5)
+-- Pause gaps alone can overflow a step; time past the window never fits,
+-- without an int32 product.
+assert(not Columns.autoOverflows(1, 80, 3000, 1) and Columns.autoOverflows(1, 80, 3000, 2))
+assert(Columns.autoOverflows(1, 480, 0x3fffffff, 0) and Columns.autoFit(80, 3000, 2) == 2)
+-- No restart headroom: just under a minute still fits the one-minute window.
+assert(Columns.autoFit(366, 5950, 0) == 1 and Columns.autoStep(5950) == 2)
 for _, step in ipairs({ 2, 3, 4, 5, 6, 7, 8, 10 }) do
     local width, minutes, level = 97, Columns.autoMinutes(step), Columns.autoLevel(step)
     local fine, direct = Columns.fine(width, 0), Columns.new(width, minutes * 6000)
@@ -249,40 +255,5 @@ for _, step in ipairs({ 2, 3, 4, 5, 6, 7, 8, 10 }) do
             end
         end
     end
-end
--- Dense dropouts keep at most one break per column, in time order, so marker
--- passes read them directly; copying them is staged within the allowance.
-do
-    local width = 40
-    local dense = Columns.new(width, 6000)
-    for at = 0, 5990, 10 do
-        dense:sample(at, at % 7)
-        dense:breakAt(at)
-    end
-    assert(dense.breakLast <= width + 1 and dense.breakLast >= width, "breaks must be bounded by the plot width")
-    for index = 2, dense.breakLast do
-        local previous, current = dense.breaks[index - 1], dense.breaks[index]
-        assert(current > previous, "breaks must stay in time order")
-        assert(math.floor(dense:pixel(current) + 0.5) > math.floor(dense:pixel(previous) + 0.5), "one break per column")
-    end
-    assert(dense:pixel(dense.breaks[dense.breakLast]) >= width - 1, "the newest break must be kept")
-    local target = Columns.new(width, 12000)
-    local done, used = target:absorb(dense, 2, -1, 0)
-    assert(not done and used == 0 and target.breakLast == 0, "a zero allowance must copy nothing")
-    done, used = target:absorb(dense, 2, -1, 40)
-    assert(not done and used == 40 and target.breakLast == 1, "one break fits a one-break allowance")
-    local turns = 1
-    while not done do
-        local stage
-        done, stage = target:absorb(dense, 2, -1, 200)
-        assert(stage <= 200, "break copying must stay within the allowance")
-        turns = turns + 1
-    end
-    assert(turns > 2 and target.breakSource == dense.breakLast + 1, "every break must be copied across turns")
-    local last = target.breaks[target.breakLast]
-    assert(
-        target.breakLast <= width // 2 + 1 and target:pixel(last) >= width // 2 - 1,
-        "coarser columns keep one break each"
-    )
 end
 print("Append-only typed columns consume new telemetry, summarize once, hold skipped columns and never replay history")

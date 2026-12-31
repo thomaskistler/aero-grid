@@ -26,6 +26,40 @@ function renderer:destroy()
     self.root:clear()
 end
 
+-- Pause connectors are one faint solid line in the series color.
+renderer.CONNECTOR_OPACITY = 128
+
+--- End points of a pause connector, `seam` being { column, value, column,
+--- value } from `columns:seamConnectors`, in a plot `area` from `low` to `high`.
+function renderer.connectorPoints(area, low, high, seam)
+    local function y(value)
+        local fraction = math.max(0, math.min(1, (value - low) / (high - low)))
+        return area.y + math.floor((1 - fraction) * area.h + 0.5)
+    end
+    return {
+        { area.x + math.floor(seam[1] + 0.5), y(seam[2]) },
+        { area.x + math.floor(seam[3] + 0.5), y(seam[4]) },
+    }
+end
+
+--- Points of the triangle on the bottom axis at plot column `column` (from 1):
+--- upward for arming, downward for disarming. Past `footerLeft` it stays
+--- above `footerTop`.
+function renderer.triangle(area, column, armed, footerLeft, footerTop)
+    local half = math.min(3, area.w // 2)
+    local x = math.max(area.x + half, math.min(area.x + area.w - half, area.x + column - 1))
+    local bottom = area.y + area.h
+    local height = math.min(5, area.h)
+    if footerLeft and x + half > footerLeft then
+        bottom = math.max(area.y + height, math.min(bottom, footerTop - 1))
+    end
+    local base, tip = bottom, bottom - height
+    if not armed then
+        base, tip = tip, base
+    end
+    return { { x - half, base }, { x + half, base }, { x, tip } }
+end
+
 --- Data columns span their incoming value too, so adjacent columns join without
 --- line objects; a hold is one rectangle across skipped columns at the held value.
 --- Per-series drawing constants, read once per batch rather than per column.
@@ -183,6 +217,97 @@ function renderer:paintSlots(limit, first, final)
         complete = complete and slot > through
     end
     return painted, complete
+end
+
+--- Draw the first `count` points. LVGL copies them (lua_rawlen points), so
+--- the pooled pairs are free again once this returns.
+local function drawTrace(parent, pool, count, color)
+    local points = pool.points
+    for index = count + 1, pool.filled do
+        points[index] = nil
+    end
+    -- Entries past `count` were cleared here or never set since.
+    pool.filled = count
+    if count == 1 then
+        local point = points[1]
+        lvgl.rectangle(parent, { x = point[1], y = point[2], w = 1, h = 1, color = color, filled = true })
+    elseif count > 1 then
+        lvgl.line(parent, { pts = points, color = color, thickness = 1 })
+    end
+end
+
+--- Drop the shared trace points once a view's traces are all drawn.
+function renderer.releaseTraces()
+    renderer.tracePool = nil
+end
+
+--- Static debrief traces need not allocate a mutable LVGL object per column.
+--- Batch adjacent spans into one line, breaking it wherever the plot has a gap.
+--- Points come from a shared pool, as each pair would otherwise be garbage
+--- as soon as LVGL has copied it.
+function renderer:paintTraces(limit)
+    local owners = self.context.columnConsumers
+    local series, painted = self.traceSeries or 1, 0
+    local pool = renderer.tracePool
+    if not pool then
+        pool = { spare = {}, points = {}, filled = 0 }
+        renderer.tracePool = pool
+    end
+    local spare, points = pool.spare, pool.points
+    while series <= #owners and painted < limit do
+        local owner = owners[series]
+        local map, slot = owner.map, owner.next or 1
+        local through = (map.last or -1) + 1
+        local look, count, previous = style(self, series), 0, nil
+        while slot <= through and painted < limit do
+            local kind = map.kinds[slot]
+            if kind == "data" or kind == "hold" then
+                local x, width = look.x + slot, map.widths[slot]
+                local low, high, from = map.low[slot], map.high[slot], map.froms[slot]
+                if from then
+                    low, high = math.min(low, from), math.max(high, from)
+                end
+                local bottom = look.bottom
+                local top = math.max(look.top, math.min(bottom, (bottom - (high - look.low) * look.scale + 0.5) // 1))
+                local last = math.max(look.top, math.min(bottom, (bottom - (low - look.low) * look.scale + 0.5) // 1))
+                if previous and x ~= previous[1] + 1 then
+                    drawTrace(self.seriesRoots[series], pool, count, look.color)
+                    count, previous = 0, nil
+                end
+                if previous and math.abs(previous[2] - last) < math.abs(previous[2] - top) then
+                    top, last = last, top
+                end
+                count = count + 1
+                previous = spare[count]
+                if previous then
+                    previous[1], previous[2] = x, top
+                else
+                    previous = { x, top }
+                    spare[count] = previous
+                end
+                points[count] = previous
+                if width > 1 or last ~= top then
+                    count = count + 1
+                    previous = spare[count]
+                    if previous then
+                        previous[1], previous[2] = x + width - 1, last
+                    else
+                        previous = { x + width - 1, last }
+                        spare[count] = previous
+                    end
+                    points[count] = previous
+                end
+            end
+            slot, painted = slot + 1, painted + 1
+        end
+        drawTrace(self.seriesRoots[series], pool, count, look.color)
+        owner.next = slot
+        if slot > through then
+            series = series + 1
+        end
+    end
+    self.traceSeries = series
+    return painted, series > #owners
 end
 
 --- Hide previously drawn columns, at most `limit` objects per call; a reset

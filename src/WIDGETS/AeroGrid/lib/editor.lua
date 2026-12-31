@@ -140,21 +140,33 @@ local function validatePanelSettings(module, settings, knownConfig, span)
     return true
 end
 
---- Create an editor session from a validated phase-one document.
+--- Create an editor session from a validated layout document.
 ---@param document table
 ---@param grid table Grid module.
 ---@param layout table Layout validator.
 ---@param panelHost table Panel contract implementation.
 ---@param loadPanel fun(typeName: string): table?, string?
+---@param staged? boolean Copy panels incrementally during editor startup.
 ---@return table? session
 ---@return string? error
-function editor.new(document, grid, layout, panelHost, loadPanel)
+function editor.new(document, grid, layout, panelHost, loadPanel, staged)
     if type(document) ~= "table" or type(document.panels) ~= "table" then
         return nil, "cannot edit an invalid layout"
     end
+    local header = document
+    if staged then
+        header = {}
+        for key, value in pairs(document) do
+            if key ~= "panels" then
+                header[key] = value
+            end
+        end
+        header.panels = {}
+    end
     local session = {
-        original = copy(document),
-        draft = copy(document),
+        original = copy(header),
+        draft = copy(header),
+        copying = staged and document.panels or nil,
         grid = grid,
         layout = layout,
         panelHost = panelHost,
@@ -166,8 +178,41 @@ function editor.new(document, grid, layout, panelHost, loadPanel)
     return session
 end
 
+function editor.copyPanel(session)
+    local index = #session.draft.panels + 1
+    local placement = session.copying[index]
+    if placement then
+        session.original.panels[index] = copy(placement)
+        session.draft.panels[index] = copy(placement)
+    else
+        session.copying = nil
+    end
+end
+
 function editor.clone(value)
     return copy(value)
+end
+
+function editor.setGridSize(session, size)
+    if size ~= 4 and size ~= 6 and size ~= 8 then
+        return false, "grid must be 4 x 4, 6 x 6, or 8 x 8"
+    end
+    local screenError = session.grid.sizeError(size)
+    if screenError then
+        return false, screenError
+    end
+    for _, placement in ipairs(session.draft.panels) do
+        local valid = session.grid.validatePlacement(placement, size, size)
+        if not valid then
+            return false, "Move or resize panel " .. placement.id .. " before choosing a smaller grid."
+        end
+    end
+    local dimensions = session.draft.grid
+    if dimensions.columns ~= size or dimensions.rows ~= size then
+        dimensions.columns, dimensions.rows = size, size
+        session.dirty = true
+    end
+    return true
 end
 
 function editor.select(session, index)
@@ -195,17 +240,38 @@ local function getPanelModule(session, typeName)
     return module
 end
 
-local function freePlacement(session, colSpan, rowSpan)
-    for row = 0, 4 - rowSpan do
-        for col = 0, 4 - colSpan do
-            local candidate = {
-                col = col,
-                row = row,
-                colSpan = colSpan,
-                rowSpan = rowSpan,
-            }
-            if not overlapsAny(session.grid, session.draft.panels, candidate) then
-                return candidate
+--- Cells covered by panels other than `excluded`, keyed by row * columns + col.
+local function occupancy(session, excluded)
+    local occupied, columns = {}, session.draft.grid.columns
+    for index, panel in ipairs(session.draft.panels) do
+        if index ~= excluded then
+            for row = panel.row, panel.row + panel.rowSpan - 1 do
+                for col = panel.col, panel.col + panel.colSpan - 1 do
+                    occupied[row * columns + col] = true
+                end
+            end
+        end
+    end
+    return occupied
+end
+
+local function areaFree(occupied, columns, col, row, colSpan, rowSpan)
+    for y = row, row + rowSpan - 1 do
+        for x = col, col + colSpan - 1 do
+            if occupied[y * columns + x] then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+local function freePlacement(session, colSpan, rowSpan, occupied)
+    local columns = session.draft.grid.columns
+    for row = 0, session.draft.grid.rows - rowSpan do
+        for col = 0, columns - colSpan do
+            if areaFree(occupied, columns, col, row, colSpan, rowSpan) then
+                return { col = col, row = row, colSpan = colSpan, rowSpan = rowSpan }
             end
         end
     end
@@ -248,31 +314,11 @@ local function candidateSpans(module)
 end
 
 function editor.availablePositions(session, colSpan, rowSpan, excluded)
-    local positions, occupied = {}, {}
-    for index, panel in ipairs(session.draft.panels) do
-        if index ~= excluded then
-            for row = panel.row, panel.row + panel.rowSpan - 1 do
-                for col = panel.col, panel.col + panel.colSpan - 1 do
-                    occupied[row * 4 + col] = true
-                end
-            end
-        end
-    end
-    for row = 0, 4 - rowSpan do
-        for col = 0, 4 - colSpan do
-            local clear = true
-            for y = row, row + rowSpan - 1 do
-                for x = col, col + colSpan - 1 do
-                    if occupied[y * 4 + x] then
-                        clear = false
-                        break
-                    end
-                end
-                if not clear then
-                    break
-                end
-            end
-            if clear then
+    local positions, occupied = {}, occupancy(session, excluded)
+    local columns, rows = session.draft.grid.columns, session.draft.grid.rows
+    for row = 0, rows - rowSpan do
+        for col = 0, columns - colSpan do
+            if areaFree(occupied, columns, col, row, colSpan, rowSpan) then
                 positions[#positions + 1] = { col = col, row = row, colSpan = colSpan, rowSpan = rowSpan }
             end
         end
@@ -290,9 +336,9 @@ function editor.sizes(session)
         return nil, moduleError
     end
     local settings, knownConfig = settingsFor(module, placement.config or {})
-    local sizes = {}
-    for rowSpan = 1, 4 do
-        for colSpan = 1, 4 do
+    local sizes, occupied, columns = {}, occupancy(session, session.selected), session.draft.grid.columns
+    for rowSpan = 1, session.draft.grid.rows do
+        for colSpan = 1, columns do
             local candidate = {
                 col = placement.col,
                 row = placement.row,
@@ -301,9 +347,9 @@ function editor.sizes(session)
             }
             if
                 supportsSpan(module, colSpan, rowSpan)
-                and placement.col + colSpan <= 4
-                and placement.row + rowSpan <= 4
-                and not overlapsAny(session.grid, session.draft.panels, candidate, session.selected)
+                and placement.col + colSpan <= columns
+                and placement.row + rowSpan <= session.draft.grid.rows
+                and areaFree(occupied, columns, placement.col, placement.row, colSpan, rowSpan)
                 and validatePanelSettings(module, settings, knownConfig, candidate)
             then
                 sizes[#sizes + 1] = tostring(colSpan) .. "x" .. tostring(rowSpan)
@@ -321,10 +367,23 @@ function editor.add(session, typeName)
         return false, moduleError
     end
     local placement
+    local occupied = occupancy(session)
+    -- A span that contains one that did not fit cannot fit either.
+    local failed = {}
     for _, span in ipairs(candidateSpans(module)) do
-        placement = freePlacement(session, span[1], span[2])
-        if placement then
-            break
+        local width, height, contained = span[1], span[2], false
+        for _, smaller in ipairs(failed) do
+            if width >= smaller[1] and height >= smaller[2] then
+                contained = true
+                break
+            end
+        end
+        if not contained then
+            placement = freePlacement(session, width, height, occupied)
+            if placement then
+                break
+            end
+            failed[#failed + 1] = span
         end
     end
     if not placement then
@@ -385,32 +444,49 @@ local function findSelected(session)
     return placement, index
 end
 
-local function moveTarget(session, placement, index, col, row, bounded)
+local function moveTarget(session, placement, index, col, row, occupied)
     local moved = { col = col, row = row, colSpan = placement.colSpan, rowSpan = placement.rowSpan }
-    if not bounded then
-        local valid, placementError = session.grid.validatePlacement(moved, 4, 4)
+    if not occupied then
+        local valid, placementError =
+            session.grid.validatePlacement(moved, session.draft.grid.columns, session.draft.grid.rows)
         if not valid then
             return nil, placementError
         end
     end
     local conflict, conflictIndex
-    for otherIndex, other in ipairs(session.draft.panels) do
-        if otherIndex ~= index and session.grid.overlaps(other, moved) then
-            if
-                other.col == col
-                and other.row == row
-                and other.colSpan == placement.colSpan
-                and other.rowSpan == placement.rowSpan
-            then
-                return moved, nil, other, placement
+    if occupied then
+        local columns = session.draft.grid.columns
+        for y = row, row + placement.rowSpan - 1 do
+            for x = col, col + placement.colSpan - 1 do
+                local otherIndex = occupied[y * columns + x]
+                if otherIndex then
+                    if conflictIndex and otherIndex ~= conflictIndex then
+                        return nil, "overlaps panel " .. session.draft.panels[otherIndex].id
+                    end
+                    conflictIndex = otherIndex
+                end
             end
-            if conflict then
-                return nil, "overlaps panel " .. other.id
+        end
+        conflict = conflictIndex and session.draft.panels[conflictIndex]
+    else
+        for otherIndex, other in ipairs(session.draft.panels) do
+            if otherIndex ~= index and session.grid.overlaps(other, moved) then
+                if conflict then
+                    return nil, "overlaps panel " .. other.id
+                end
+                conflict, conflictIndex = other, otherIndex
             end
-            conflict, conflictIndex = other, otherIndex
         end
     end
     if conflict then
+        if
+            conflict.col == col
+            and conflict.row == row
+            and conflict.colSpan == placement.colSpan
+            and conflict.rowSpan == placement.rowSpan
+        then
+            return moved, nil, conflict, placement
+        end
         local displaced = {
             col = placement.col,
             row = placement.row,
@@ -444,20 +520,35 @@ local function moveTarget(session, placement, index, col, row, bounded)
         if not reordered and (conflict.col ~= col or conflict.row ~= row) then
             return nil, "overlaps panel " .. conflict.id
         end
+        local columns, rows = session.draft.grid.columns, session.draft.grid.rows
         if
-            not session.grid.validatePlacement(displaced, 4, 4)
-            or not session.grid.validatePlacement(moved, 4, 4)
+            not session.grid.validatePlacement(displaced, columns, rows)
+            or not session.grid.validatePlacement(moved, columns, rows)
             or session.grid.overlaps(displaced, moved)
         then
             return nil, "overlaps panel " .. conflict.id .. "; panels cannot swap"
         end
-        for otherIndex, other in ipairs(session.draft.panels) do
-            if
-                otherIndex ~= index
-                and otherIndex ~= conflictIndex
-                and (session.grid.overlaps(other, displaced) or session.grid.overlaps(other, moved))
-            then
-                return nil, "overlaps panel " .. other.id .. "; panels cannot swap"
+        if occupied then
+            for _, area in ipairs({ displaced, moved }) do
+                for y = area.row, area.row + area.rowSpan - 1 do
+                    for x = area.col, area.col + area.colSpan - 1 do
+                        local otherIndex = occupied[y * columns + x]
+                        if otherIndex and otherIndex ~= conflictIndex then
+                            return nil,
+                                "overlaps panel " .. session.draft.panels[otherIndex].id .. "; panels cannot swap"
+                        end
+                    end
+                end
+            end
+        else
+            for otherIndex, other in ipairs(session.draft.panels) do
+                if
+                    otherIndex ~= index
+                    and otherIndex ~= conflictIndex
+                    and (session.grid.overlaps(other, displaced) or session.grid.overlaps(other, moved))
+                then
+                    return nil, "overlaps panel " .. other.id .. "; panels cannot swap"
+                end
             end
         end
         return moved, nil, conflict, displaced
@@ -465,25 +556,65 @@ local function moveTarget(session, placement, index, col, row, bounded)
     return moved, nil, conflict
 end
 
-function editor.movePositions(session)
+--- Start collecting the positions the selected panel can move to.
+--- Dense grids test many candidates, so `stepMove` spreads them over callbacks.
+function editor.beginMove(session)
     local placement, index, selectionError = findSelected(session)
     if not placement then
         return nil, selectionError
     end
-    local positions, seen = {}, {}
-    for row = 0, 4 - placement.rowSpan do
-        for col = 0, 4 - placement.colSpan do
-            local moved = moveTarget(session, placement, index, col, row, true)
-            if moved then
-                local key = moved.row * 4 + moved.col
-                if not seen[key] then
-                    seen[key] = true
-                    positions[#positions + 1] = moved
+    local occupied, columns = {}, session.draft.grid.columns
+    for otherIndex, other in ipairs(session.draft.panels) do
+        if otherIndex ~= index then
+            for row = other.row, other.row + other.rowSpan - 1 do
+                for col = other.col, other.col + other.colSpan - 1 do
+                    occupied[row * columns + col] = otherIndex
                 end
             end
         end
     end
-    return positions
+    return {
+        move = true,
+        session = session,
+        placement = placement,
+        index = index,
+        occupied = occupied,
+        row = 0,
+        seen = {},
+        positions = {},
+    }
+end
+
+--- Test one grid row of move candidates; returns true once every row is done.
+function editor.stepMove(job)
+    local session, placement = job.session, job.placement
+    local columns, rows = session.draft.grid.columns, session.draft.grid.rows
+    local row = job.row
+    if row > rows - placement.rowSpan then
+        return true
+    end
+    for col = 0, columns - placement.colSpan do
+        local moved = moveTarget(session, placement, job.index, col, row, job.occupied)
+        if moved then
+            local key = moved.row * columns + moved.col
+            if not job.seen[key] then
+                job.seen[key] = true
+                job.positions[#job.positions + 1] = moved
+            end
+        end
+    end
+    job.row = row + 1
+    return job.row > rows - placement.rowSpan
+end
+
+function editor.movePositions(session)
+    local job, message = editor.beginMove(session)
+    if not job then
+        return nil, message
+    end
+    while not editor.stepMove(job) do
+    end
+    return job.positions
 end
 
 function editor.move(session, colDelta, rowDelta)
@@ -517,7 +648,8 @@ function editor.resize(session, colDelta, rowDelta, col, row)
     resized.colSpan = resized.colSpan + colDelta
     resized.rowSpan = resized.rowSpan + rowDelta
     resized.col, resized.row = col or resized.col, row or resized.row
-    local valid, placementError = session.grid.validatePlacement(resized, 4, 4)
+    local valid, placementError =
+        session.grid.validatePlacement(resized, session.draft.grid.columns, session.draft.grid.rows)
     if not valid then
         return false, placementError
     end
@@ -537,13 +669,21 @@ function editor.resize(session, colDelta, rowDelta, col, row)
     if conflict then
         return false, "overlaps panel " .. conflict.id
     end
+    if
+        resized.col == placement.col
+        and resized.row == placement.row
+        and resized.colSpan == placement.colSpan
+        and resized.rowSpan == placement.rowSpan
+    then
+        return true
+    end
     placement.col, placement.row = resized.col, resized.row
     placement.colSpan, placement.rowSpan = resized.colSpan, resized.rowSpan
     session.dirty = true
     return true
 end
 
-function editor.resizePositions(session, left, top)
+function editor.beginResize(session, left, top)
     local placement, index, selectionError = findSelected(session)
     if not placement then
         return nil, selectionError
@@ -553,26 +693,69 @@ function editor.resizePositions(session, left, top)
         return nil, moduleError
     end
     local settings, knownConfig = settingsFor(module, placement.config or {})
-    local positions = {}
-    for height = 1, 4 do
-        for width = 1, 4 do
-            local candidate = {
-                col = left and placement.col + placement.colSpan - width or placement.col,
-                row = top and placement.row + placement.rowSpan - height or placement.row,
-                colSpan = width,
-                rowSpan = height,
-            }
-            if
-                session.grid.validatePlacement(candidate, 4, 4)
-                and supportsSpan(module, width, height)
-                and not overlapsAny(session.grid, session.draft.panels, candidate, index)
-                and validatePanelSettings(module, settings, knownConfig, candidate)
-            then
-                positions[#positions + 1] = candidate
+    local occupied = occupancy(session, index)
+    local columns, rows = session.draft.grid.columns, session.draft.grid.rows
+    return {
+        placement = placement,
+        module = module,
+        settings = settings,
+        config = knownConfig,
+        occupied = occupied,
+        columns = columns,
+        width = left and placement.col + placement.colSpan or columns - placement.col,
+        height = top and placement.row + placement.rowSpan or rows - placement.row,
+        left = left,
+        top = top,
+        colSpan = 1,
+        rowSpan = 1,
+        positions = {},
+    }
+end
+
+function editor.stepResize(job)
+    if job.rowSpan > job.height then
+        return true
+    end
+    local placement = job.placement
+    local colSpan, rowSpan = job.colSpan, job.rowSpan
+    local candidate = {
+        col = job.left and placement.col + placement.colSpan - colSpan or placement.col,
+        row = job.top and placement.row + placement.rowSpan - rowSpan or placement.row,
+        colSpan = colSpan,
+        rowSpan = rowSpan,
+    }
+    local clear = supportsSpan(job.module, colSpan, rowSpan)
+    if clear then
+        for row = candidate.row, candidate.row + rowSpan - 1 do
+            for col = candidate.col, candidate.col + colSpan - 1 do
+                if job.occupied[row * job.columns + col] then
+                    clear = false
+                    break
+                end
+            end
+            if not clear then
+                break
             end
         end
     end
-    return positions
+    if clear and validatePanelSettings(job.module, job.settings, job.config, candidate) then
+        job.positions[#job.positions + 1] = candidate
+    end
+    job.colSpan = colSpan + 1
+    if job.colSpan > job.width then
+        job.colSpan, job.rowSpan = 1, rowSpan + 1
+    end
+    return job.rowSpan > job.height
+end
+
+function editor.resizePositions(session, left, top)
+    local job, message = editor.beginResize(session, left, top)
+    if not job then
+        return nil, message
+    end
+    while not editor.stepResize(job) do
+    end
+    return job.positions
 end
 
 function editor.setValue(session, key, value)
@@ -1073,20 +1256,17 @@ function editor.setDebriefDerived(session, derived)
     session.originalDebriefDerived = session.debriefDerived
 end
 
---- Rebuild a derived debrief from the draft's panels, which may have changed
---- since it was derived. Not an edit, so the draft stays clean.
+--- Replace a derived debrief with one rebuilt from the draft's panels,
+--- which may have changed since it was derived. Not an edit, so the draft
+--- stays clean.
 ---@param session table
----@param thresholds? table<string, table> The draft's thresholds by sensor.
+---@param section table From debrief_config's `stepDerive`.
 ---@return boolean rebuilt
-function editor.deriveDebrief(session, thresholds)
+function editor.deriveDebrief(session, section)
     if not session.debriefDerived then
         return false
     end
-    local module = session.layout.debrief()
-    if not module then
-        return false
-    end
-    session.draft.debrief = module.fromPanels(session.draft.panels, nil, thresholds)
+    session.draft.debrief = section
     return true
 end
 
@@ -1108,7 +1288,8 @@ function editor.validate(session)
 
     local identifiers, accepted = {}, {}
     for index, placement in ipairs(document.panels) do
-        local valid, panelError = session.layout.validatePanel(placement, index, session.grid, accepted, identifiers)
+        local valid, panelError =
+            session.layout.validatePanel(placement, index, session.grid, accepted, identifiers, document.grid)
         if not valid then
             errors[#errors + 1] = panelError
         else

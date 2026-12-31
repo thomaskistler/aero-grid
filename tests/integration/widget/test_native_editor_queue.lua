@@ -206,6 +206,6 @@ assert(failure == "rejected toggle" and toggle.errorLabel.properties.text == fai
 assert(properties.get() == 1, "a rejected panel edit must restore the committed toggle value")
 state.handlers.editor.setValue, state.handlers.logError = write, log
 local setter = source.properties.set
-context.editorUiModule.close(context, true)
+context.editorUiModule.close(context)
 setter(value)
 assert(not state.nativeInput, "callbacks from a closed editor cannot retain or apply commands")

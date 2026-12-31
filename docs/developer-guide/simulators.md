@@ -124,7 +124,7 @@ radio's model-selection UI, just as on a radio.
 | **AG Navigation** (`model4.yml`) | review-navigation. |
 | **AG Controls** (`model5.yml`) | review-output; review-trim-panel. |
 | **AG System** (`model6.yml`) | Diagnostics; services; services2; review-state; states; Palette; Empty. |
-| **AG Debrief** (`model7.yml`) | Overview-based debrief testing with 1x1 Link, 2x1 Navigation, and all debrief sensors already registered. Arm with SF down; receiver required is off and the start window is 10 seconds. |
+| **AG Debrief** (`model7.yml`) | Open **AeroGrid → Debrief history** for four example flights. To record a new one, arm with SF down for at least 10 seconds; no receiver is required. |
 
 Review and simulator-only layouts live in
 `tests/fixtures/layouts/development/`, and development-only panels such as

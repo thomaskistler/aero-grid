@@ -2,6 +2,7 @@
 
 local root = assert(...)
 local fixture = assert(loadfile(root .. "/tests/support/widget_fixture.lua"))(root).new()
+local NO_TASKS = {}
 fixture.reset()
 local definition = fixture.module("main.lua")
 local context = fixture.createLoaded(nil, { Layout = "Empty", Theme = "modern-dark" })
@@ -25,7 +26,7 @@ local owner = {
         calls[#calls + 1] = "setup"
     end,
     tasks = function()
-        return {}
+        return NO_TASKS
     end,
     dropTasks = function() end,
 }

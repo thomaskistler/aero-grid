@@ -202,6 +202,11 @@ homes, while preserving layouts and active-flight completion/cleanup.
 
 Legacy filename-encoded development records are not imported.
 
+Saved debriefs live in `/AEROGRID/debriefs/<ID>/<layout>/`, one file per flight
+named by its start date and time (`YYYY-MM-DD-HHMMSS.bin`, with `-N` added when
+taken). The folder's contents are the Debrief history; deleting a file deletes
+the flight. Model settings never assigns an ID that already has a folder there.
+
 A model change or session reset advances the flight epoch. Session reset
 cancels detection, releases its owned output, and clears dashboard session
 data in bounded callbacks without replacing subscriptions, objects, or drafts.

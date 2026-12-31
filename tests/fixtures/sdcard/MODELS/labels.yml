@@ -30,3 +30,11 @@ Models:
     name: "AG Debrief"
     labels: ""
     bitmap: "04530_x10.png"
+  model8.yml:
+    name: "AG Grid 6x6"
+    labels: ""
+    bitmap: "04530_x10.png"
+  model9.yml:
+    name: "AG Grid 8x8"
+    labels: ""
+    bitmap: "04530_x10.png"

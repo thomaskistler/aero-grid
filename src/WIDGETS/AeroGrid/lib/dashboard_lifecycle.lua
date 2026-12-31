@@ -163,6 +163,13 @@ function module.new(dependencies)
                 local rect = panelRect(context, entry.placement)
                 local reserved = rect and reservedFor(context, entry.placement, rect)
                 if rect and not sameFrame(entry, rect, reserved) then
+                    local wasCovered = entry.reserved and entry.reserved.covered
+                    local covered = reserved and reserved.covered
+                    if covered and not wasCovered then
+                        lvgl.hide(entry.container)
+                    elseif wasCovered and not covered then
+                        lvgl.show(entry.container)
+                    end
                     entry.rect, entry.reserved = rect, reserved
                     entry.container:set({ x = rect.x, y = rect.y, w = rect.w, h = rect.h })
                     local ok, dispatchError = context.panelHost.dispatch(
@@ -238,6 +245,9 @@ function module.new(dependencies)
         context.locationOverlay = nil
         context.logViewer = nil
         context.logOverlay = nil
+        if context.debriefHistoryModule then
+            context.debriefHistoryModule.release(context, true)
+        end
         context.debriefOverlay = nil
         context.debriefViewport = nil
         context.debriefContent = nil

@@ -195,7 +195,7 @@ function WidgetFixture.new()
     function self.requeue(context)
         -- Enrol every task afresh on the next callback, in enrolment order.
         context.scheduler.clear()
-        context.taskSync, context.enrolledTasks, context.hostTasks = nil, nil, nil
+        context.taskSync, context.taskSyncs, context.enrolledTasks, context.hostTasks = nil, nil, nil, nil
     end
 
     function self.isolateWork(context)

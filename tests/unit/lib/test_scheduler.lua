@@ -484,3 +484,35 @@ do
     local stats = queue.stats()
     assert(stats.callbacks == 1 and stats.used == 4 and stats.available == 8 and stats.denied == 1)
 end
+
+do
+    -- Every charged turn owes its overhead; whole slots come off the budget.
+    local queue, calls, task = fixture({ overhead = 0.5 })
+    for _, name in ipairs({ "A", "B", "C", "D" }) do
+        task(name, 1)
+    end
+    queue.run(0, 4)
+    assert(table.concat(calls, ",") == "A,B,C", table.concat(calls, ","))
+end
+
+do
+    -- Once eight tasks are denied, the rest wait without being visited.
+    local queue, calls, task = fixture()
+    for index = 1, 9 do
+        task("T" .. index, 2)
+    end
+    task("free", 0)
+    local _, _, denied = queue.run(0, 1)
+    assert(#calls == 0 and denied == 8, table.concat(calls, ",") .. " denied " .. tostring(denied))
+end
+
+do
+    -- Bulk withdrawal keeps the remaining order and unenrolls only the named tasks.
+    local queue, calls, task = fixture()
+    local a, b, c, d = task("A", 1), task("B", 1), task("C", 1), task("D", 1)
+    assert(queue.withdraw({ [b] = true, [d] = true }) == 2)
+    assert(queue.count == 2 and queue.has(a) and queue.has(c) and not queue.has(b) and not queue.has(d))
+    queue.add(b)
+    queue.run(0, 8)
+    assert(table.concat(calls, ",") == "A,C,B", table.concat(calls, ","))
+end
