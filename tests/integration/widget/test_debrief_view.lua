@@ -262,6 +262,23 @@ for _, item in ipairs(state.items) do
             end
         end
         assert(#segments > 0 and #segments < plotted, "completed columns share LVGL objects")
+        -- Each plotted column lies in exactly one segment; shared point tables would alias.
+        local covered = {}
+        for _, segment in ipairs(segments) do
+            local points = segment.properties.pts
+            if points then
+                local first = points[1][1] - item.area.x + 1
+                local last = points[#points][1] - item.area.x + 1
+                for column = first, last do
+                    covered[column] = (covered[column] or 0) + 1
+                end
+            end
+        end
+        for column, kind in pairs(map.kinds) do
+            if kind == "data" or kind == "hold" then
+                assert(covered[column] == 1, "column " .. column .. " is in " .. (covered[column] or 0) .. " segments")
+            end
+        end
         for _, segment in ipairs(segments) do
             local points = segment.properties.pts
             if points then
@@ -277,6 +294,8 @@ for _, item in ipairs(state.items) do
         end
     end
 end
+
+assert(context.chartColumnsRenderer.tracePool == nil, "a complete view drops the trace pool")
 
 -- Every tile size keeps a third of its height for the plot, with each label
 -- inside the tile and clear of the plot.
@@ -330,6 +349,14 @@ local texts = labelsOf(state.ui.overlay)
 assert(has(texts, "FLIGHT DEBRIEF") and has(texts, "FLIGHT 42"), "header makes the flight the focal text")
 assert(has(texts, "NOV 17, 14:24 - Edge 540"), "header shows date and model as supporting text")
 assert(has(texts, "12:03"), "header shows the flight time")
+local arrows = assert(state.arrows)
+local clock
+for _, child in ipairs(arrows.newer.line.parent.children) do
+    if child.kind == "label" and child.properties.text == "12:03" then
+        clock = child.properties
+    end
+end
+assert(clock and arrows.older.x + arrows.older.w <= arrows.newer.x and arrows.newer.x + arrows.newer.w < clock.x)
 assert(has(texts, "TILE 1") and has(texts, "3.48") and has(texts, "1,840"), "tiles show uppercase title and statistics")
 assert(current.tiles[1].config.title == "Tile 1", "display casing must not change saved titles")
 assert(has(labelsOf(state.items[1].box), "MAX ALTITUDE"), "a custom series name must not hide its statistic")

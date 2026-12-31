@@ -1256,7 +1256,7 @@ local function debriefResult(context)
     return service and service:result() or nil
 end
 
---- The result the debrief view shows: a flight opened from Debrief history
+--- The result the debrief view shows: a flight selected while browsing
 --- (nil while it loads), otherwise the latest.
 local function debriefTarget(context)
     local selected = context.debriefSelected
@@ -1291,7 +1291,7 @@ local function debriefProgress(context)
             return 75 + progress // 4
         end
         return progress
-    elseif result and result.saveAttempted then
+    elseif result and result.saveAttempted and not result.released then
         return 75
     end
 end
@@ -1386,7 +1386,7 @@ local function openStale(context, request, hidden, fullscreen)
         or not hidden and not fullscreen
         or context.modelSettingsUi ~= nil
         or request.kind ~= "model settings"
-            and (context.stage or context.reloadState or context.editorUi or context.logViewer or context.locationDetails or context.debriefHistory or debriefShown(
+            and (context.stage or context.reloadState or context.editorUi or context.logViewer or context.locationDetails or context.debriefHistory or context.debriefBrowse or debriefShown(
                 context
             ) or request.kind == "debrief" and not debriefTarget(context))
 end
@@ -1411,7 +1411,7 @@ local function handleEvent(context, widgetEvent, touchState)
     if debriefShown(context) then
         return context.debriefModule.handle(context, widgetEvent, touchState)
     end
-    if context.debriefHistory then
+    if context.debriefHistory or context.debriefBrowse then
         return context.debriefHistoryModule.handle(context, widgetEvent, touchState)
     end
     if context.editorController.editorEntryHit(context, widgetEvent, touchState) then
@@ -1588,7 +1588,7 @@ local function panelsHeld(context, hidden)
         or context.editorRestore ~= nil
         or editorWorkNeeded(context.editorUi)
         or not hidden
-            and (context.modelSettingsUi ~= nil or context.logViewer ~= nil or context.debriefHistory ~= nil or debriefShown(
+            and (context.modelSettingsUi ~= nil or context.logViewer ~= nil or context.debriefHistory ~= nil or context.debriefBrowse ~= nil or debriefShown(
                 context
             ))
 end
@@ -2269,6 +2269,7 @@ local function prepareAeroMenu(context)
                     or context.locationDetails ~= nil
                     or context.logViewer ~= nil
                     or context.debriefHistory ~= nil
+                    or context.debriefBrowse ~= nil
                     or debriefShown(context)
             end,
             editing = function()
@@ -2454,6 +2455,21 @@ local function route(context, hidden, fullscreen, start)
         viewer.closing = true
         return "log viewer"
     end
+    local history = context.debriefHistory or context.debriefBrowse
+    if
+        history
+        and (
+            history.closing
+            or not fullscreen
+            or context.reloadState
+            or history.width ~= zone.w
+            or history.height ~= zone.h
+            or context.debriefHistoryModule.stale(context, history)
+        )
+    then
+        history.closing = true
+        return "history"
+    end
     local debrief = context.debrief
     if debrief then
         if
@@ -2470,22 +2486,6 @@ local function route(context, hidden, fullscreen, start)
             return "debrief"
         end
     end
-    local history = context.debriefHistory
-    if
-        history
-        and (
-            history.closing
-            or not fullscreen
-            or context.reloadState
-            or history.width ~= zone.w
-            or history.height ~= zone.h
-            or history.modelFilename ~= modelFilename()
-        )
-    then
-        history.closing = true
-        return "history"
-    end
-
     -- Leaving fullscreen neither saves nor discards. Editor boxes built in
     -- fullscreen would swallow the long press in App mode, so the editor is
     -- torn down and a changed draft is set aside until fullscreen returns.
@@ -2663,6 +2663,7 @@ local function menuWorkNeeded(context, fullscreen)
         or context.locationDetails ~= nil
         or context.logViewer ~= nil
         or context.debriefHistory ~= nil
+        or context.debriefBrowse ~= nil
         or debriefShown(context)
         or editor ~= nil
     return context.theme
@@ -2784,7 +2785,7 @@ local function inputReady(task, _, hidden)
     local context = task.host
     -- Settings record a close request; debrief input only moves existing objects.
     task.cost = context.modelSettingsUi and 1
-        or (debriefShown(context) or context.debriefHistory) and 4
+        or (debriefShown(context) or context.debriefHistory or context.debriefBrowse) and 4
         or context.scheduler.budget.slots
     return inputWaiting(context, hidden)
         and isFullScreen()
@@ -2812,6 +2813,7 @@ local function inputStep(task)
         and not context.locationDetails
         and not context.logViewer
         and not context.debriefHistory
+        and not context.debriefBrowse
         and not debriefShown(context)
     then
         if
@@ -2905,7 +2907,8 @@ local HISTORY_SLOTS = 6
 --- as soon as a debrief exists, so the view opens complete.
 local function debriefBuildDue(context)
     local result, state = debriefTarget(context), context.debrief
-    if not result or context.debriefFailure == result then
+    -- A released latest builds only after it's loaded again.
+    if not result or result.released or context.debriefFailure == result then
         return false
     end
     if not state then
@@ -2957,6 +2960,16 @@ local OVERLAYS = {
     location = { "locationDetailsModule", "lib/location_details.lua", "location details" },
 }
 
+local function debriefHistory(context)
+    if not context.debriefHistoryModule then
+        local modules = debriefArchive(context)
+        modules.view = modules.view or assert(loadModule(context.path, "lib/debrief_view.lua"))
+        modules.modelFilename, modules.latest = modelFilename, debriefResult
+        context.debriefHistoryModule = assert(loadModule(context.path, "lib/debrief_history.lua", modules))
+    end
+    return context.debriefHistoryModule
+end
+
 local function openOverlay(context, request)
     local kind = request.kind
     if kind == "model settings" then
@@ -2966,20 +2979,33 @@ local function openOverlay(context, request)
         end
         return
     elseif kind == "debrief" then
-        local ok, openError = pcall(context.debriefModule.open, context, debriefTarget(context), request)
+        local result = debriefResult(context)
+        if result and result.released and not debriefReady(context) then
+            local reloading, reloadError = pcall(function()
+                debriefHistory(context).browseLatest(context, result)
+            end)
+            if not reloading then
+                addError(context, "debrief history: " .. tostring(reloadError))
+                showErrors(context)
+            end
+            return
+        end
+        local ok, openError = pcall(context.debriefModule.open, context, result, request)
         if not ok then
             debriefFailed(context, openError)
+        elseif debriefShown(context) and context.debrief.arrows then
+            local browsing, browseError = pcall(function()
+                debriefHistory(context).browseLatest(context, result)
+            end)
+            if not browsing then
+                addError(context, "debrief history: " .. tostring(browseError))
+                showErrors(context)
+            end
         end
         return
     elseif kind == "history" then
         local ok, openError = pcall(function()
-            if not context.debriefHistoryModule then
-                local modules = debriefArchive(context)
-                modules.view = modules.view or assert(loadModule(context.path, "lib/debrief_view.lua"))
-                modules.modelFilename = modelFilename
-                context.debriefHistoryModule = assert(loadModule(context.path, "lib/debrief_history.lua", modules))
-            end
-            context.debriefHistoryModule.open(context)
+            debriefHistory(context).open(context)
         end)
         if not ok then
             if context.debriefHistoryModule then
@@ -3102,8 +3128,9 @@ local function hostReady(task, _, hidden)
         -- Decoding a flight runs behind the history, with panels held, so it
         -- takes steps as large as building the debrief view.
         local selected = context.debriefSelected
-        local decoding = selected and not selected.result and not selected.opened
-        task.cost = context.debriefHistory.closing and 1 or math.min(decoding and DEBRIEF_SLOTS or HISTORY_SLOTS, slots)
+        local decoding = selected and selected.decoder
+        local history = context.debriefHistoryModule.state(context)
+        task.cost = history.closing and 1 or math.min(decoding and DEBRIEF_SLOTS or HISTORY_SLOTS, slots)
         return true
     elseif kind == "debrief" or kind == "location" then
         task.cost = 1
@@ -3113,7 +3140,8 @@ local function hostReady(task, _, hidden)
         local broker = context.flightFactory and context.flightFactory.broker
         return context.editorUi ~= nil or broker ~= nil and broker.document ~= nil
     elseif kind == "open" then
-        if context.openRequest.kind == "debrief" and not debriefReady(context) then
+        local target = debriefTarget(context)
+        if context.openRequest.kind == "debrief" and not debriefReady(context) and not (target and target.released) then
             return false
         end
     elseif kind ~= "enter" and kind ~= "reflow" and kind ~= "app rebuild" then
@@ -3152,7 +3180,7 @@ local function hostWork(task, _, _, hidden)
         return
     elseif kind == "history" then
         local module = context.debriefHistoryModule
-        if context.debriefHistory.closing then
+        if module.state(context).closing then
             module.close(context)
         else
             local ok, historyError = pcall(module.advance, context, task.cost * DEBRIEF_SLOT_INSTRUCTIONS - 300)

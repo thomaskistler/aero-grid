@@ -219,25 +219,46 @@ function renderer:paintSlots(limit, first, final)
     return painted, complete
 end
 
-local function drawTrace(parent, points, color)
-    if #points == 1 then
+--- Draw the first `count` points. LVGL copies them (lua_rawlen points), so
+--- the pooled pairs are free again once this returns.
+local function drawTrace(parent, pool, count, color)
+    local points = pool.points
+    for index = count + 1, pool.filled do
+        points[index] = nil
+    end
+    -- Entries past `count` were cleared here or never set since.
+    pool.filled = count
+    if count == 1 then
         local point = points[1]
         lvgl.rectangle(parent, { x = point[1], y = point[2], w = 1, h = 1, color = color, filled = true })
-    elseif #points > 1 then
+    elseif count > 1 then
         lvgl.line(parent, { pts = points, color = color, thickness = 1 })
     end
 end
 
+--- Drop the shared trace points once a view's traces are all drawn.
+function renderer.releaseTraces()
+    renderer.tracePool = nil
+end
+
 --- Static debrief traces need not allocate a mutable LVGL object per column.
 --- Batch adjacent spans into one line, breaking it wherever the plot has a gap.
+--- Points come from a shared pool, as each pair would otherwise be garbage
+--- as soon as LVGL has copied it.
 function renderer:paintTraces(limit)
     local owners = self.context.columnConsumers
     local series, painted = self.traceSeries or 1, 0
+    local pool = renderer.tracePool
+    if not pool then
+        pool = { spare = {}, points = {}, filled = 0 }
+        renderer.tracePool = pool
+    end
+    local spare, points = pool.spare, pool.points
     while series <= #owners and painted < limit do
         local owner = owners[series]
         local map, slot = owner.map, owner.next or 1
         local through = (map.last or -1) + 1
-        local look, points, previous = style(self, series), {}, nil
+        local look, count, previous = style(self, series), 0, nil
         while slot <= through and painted < limit do
             local kind = map.kinds[slot]
             if kind == "data" or kind == "hold" then
@@ -250,21 +271,36 @@ function renderer:paintTraces(limit)
                 local top = math.max(look.top, math.min(bottom, (bottom - (high - look.low) * look.scale + 0.5) // 1))
                 local last = math.max(look.top, math.min(bottom, (bottom - (low - look.low) * look.scale + 0.5) // 1))
                 if previous and x ~= previous[1] + 1 then
-                    drawTrace(self.seriesRoots[series], points, look.color)
-                    points, previous = {}, nil
+                    drawTrace(self.seriesRoots[series], pool, count, look.color)
+                    count, previous = 0, nil
                 end
                 if previous and math.abs(previous[2] - last) < math.abs(previous[2] - top) then
                     top, last = last, top
                 end
-                points[#points + 1] = { x, top }
-                if width > 1 or last ~= top then
-                    points[#points + 1] = { x + width - 1, last }
+                count = count + 1
+                previous = spare[count]
+                if previous then
+                    previous[1], previous[2] = x, top
+                else
+                    previous = { x, top }
+                    spare[count] = previous
                 end
-                previous = points[#points]
+                points[count] = previous
+                if width > 1 or last ~= top then
+                    count = count + 1
+                    previous = spare[count]
+                    if previous then
+                        previous[1], previous[2] = x + width - 1, last
+                    else
+                        previous = { x + width - 1, last }
+                        spare[count] = previous
+                    end
+                    points[count] = previous
+                end
             end
             slot, painted = slot + 1, painted + 1
         end
-        drawTrace(self.seriesRoots[series], points, look.color)
+        drawTrace(self.seriesRoots[series], pool, count, look.color)
         owner.next = slot
         if slot > through then
             series = series + 1

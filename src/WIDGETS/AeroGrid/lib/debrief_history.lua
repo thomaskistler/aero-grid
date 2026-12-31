@@ -12,6 +12,11 @@ local history = {}
 local POLL = 50
 -- Rough Lua instructions of one header read, so a step stays near its allowance.
 local HEADER_COST = 900
+local CACHE_BYTES = 160 * 1024
+local UNSAVED_BYTES = 96 * 1024
+-- TX16S measurements: reserve room below the combined firmware limit for
+-- other Lua states, transient allocations, and the next decode/build step.
+local HEAP_KIB = 5600
 local MESSAGES = {
     pending = "Linking model settings...",
     none = "Save Model settings once to keep a debrief history for this model.",
@@ -79,24 +84,43 @@ local function cancelOpen(host)
         selected.ops.close(selected.handle)
         selected.handle = nil
     end
+    if selected and not selected.live and host.debriefFailure == selected.result then
+        host.debriefFailure = nil
+    end
     host.debriefSelected = nil
-    return selected
+end
+
+function history.state(host)
+    return host.debriefHistory or host.debriefBrowse
 end
 
 --- Drop the history's state when its page goes away.
-function history.release(host)
+function history.release(host, retiring)
+    if retiring and host.debriefSelected and host.debrief and host.debrief.result ~= deps.latest(host) then
+        host.debrief = nil
+    end
     cancelOpen(host)
-    host.debriefHistory = nil
+    host.debriefHistory, host.debriefBrowse = nil, nil
 end
 
 function history.close(host)
-    if host.debriefHistoryOverlay then
+    if host.debriefHistory and host.debriefHistoryOverlay then
         host.debriefHistoryOverlay:clear()
         lvgl.hide(host.debriefHistoryOverlay)
         host.debriefHistoryOverlay:set({ w = 0, h = 0 })
     end
+    if host.debrief and host.debrief.shown then
+        view.hide(host)
+    end
     history.release(host)
     host.touchTapHandled = true
+end
+
+function history.stale(host, state)
+    return state.pageRoot ~= host.page
+        or state.layout ~= host.layoutName
+        or state.modelFilename ~= modelFilename()
+        or state.latest and deps.latest(host) ~= state.latest
 end
 
 local function button(host, parent, rect, text)
@@ -140,6 +164,8 @@ function history.open(host)
     local state = {
         width = width,
         height = height,
+        pageRoot = host.page,
+        layout = host.layoutName,
         modelFilename = modelFilename(),
         barHeight = barHeight,
         page = 0,
@@ -244,17 +270,65 @@ local function pageNames(state)
     return shown
 end
 
-local function drop(state, name)
-    local names = state.names
-    for index = 1, #names do
-        if names[index] == name then
-            table.remove(names, index)
-            break
+local function resetArrows(state)
+    local nav = state.nav
+    if nav then
+        nav.older, nav.newer, nav.cursor, nav.scanDirection = nil, nil, nil, nil
+    end
+end
+
+local function uncache(state, name)
+    local nav = state.nav
+    local entry = nav and nav.cache[name]
+    if entry then
+        nav.bytes = nav.bytes - entry.size
+        nav.cache[name] = nil
+        for index, cached in ipairs(nav.recent) do
+            if cached == name then
+                table.remove(nav.recent, index)
+                break
+            end
         end
     end
+end
+
+local function reserve(state, size, latest)
+    local nav = state.nav
+    local held = latest and not latest.released
+    local needed = size + (held and (latest.savedSize or UNSAVED_BYTES) or 0)
+    local evicted = false
+    while nav.recent[1] and nav.bytes + needed > CACHE_BYTES do
+        uncache(state, nav.recent[1])
+        evicted = true
+    end
+    return evicted, needed <= CACHE_BYTES
+end
+
+local function remember(host, state, selected)
+    local nav = state.nav
+    local name, size = selected.name, selected.size
+    uncache(state, name)
+    local _, fits = reserve(state, size, deps.latest(host))
+    if fits then
+        nav.cache[name] = { result = selected.result, size = size }
+        nav.bytes = nav.bytes + size
+        nav.recent[#nav.recent + 1] = name
+    end
+end
+
+local function drop(state, name)
+    local names = state.names
+    local index = archive.position(names, name)
+    if names[index] == name then
+        table.remove(names, index)
+    end
+    uncache(state, name)
     state.headers[name] = nil
-    local last = math.max(0, (#names - 1) // pageSize(state))
-    state.page = math.min(state.page, last)
+    resetArrows(state)
+    if state.rows then
+        local last = math.max(0, (#names - 1) // pageSize(state))
+        state.page = math.min(state.page, last)
+    end
     state.dirty = true
 end
 
@@ -399,6 +473,11 @@ local function removeFlight(host, state, name)
         return
     end
     damagedSet(host)[path] = nil
+    local latest = deps.latest(host)
+    if latest and latest.released and latest.savedPath == path then
+        -- A released latest can't be reloaded once its file is gone.
+        host.debriefFailure = latest
+    end
     drop(state, name)
     if state.lister then
         relist(host, state)
@@ -432,8 +511,12 @@ end
 
 local function readHeader(host, state, name)
     local path = state.folder .. "/" .. name
-    if damagedSet(host)[path] then
-        return { reason = "Damaged" }
+    local known = damagedSet(host)[path]
+    if known then
+        if not state.ops.stat(path) then
+            return nil
+        end
+        return { reason = known }
     end
     local ops = state.ops
     local handle = ops.open(path, "r")
@@ -441,12 +524,125 @@ local function readHeader(host, state, name)
         if not ops.stat(path) then
             return nil
         end
+        damagedSet(host)[path] = "Damaged"
+        print("[AeroGrid] ERROR debrief history: " .. path .. ": cannot open file")
         return { reason = "Damaged" }
     end
     local bytes = ops.read(handle, state.codec.HEADER_SIZE)
     ops.close(handle)
     local header, reason = state.codec.header(type(bytes) == "string" and bytes or "")
-    return header or { reason = reason }
+    if not header then
+        local reasons = damagedSet(host)
+        reasons[path] = reason
+        print("[AeroGrid] ERROR debrief history: " .. path .. ": " .. reason)
+        return { reason = reason }
+    end
+    return header
+end
+
+local function liveName(state, result)
+    local path, prefix = result.savedPath, state.folder .. "/"
+    if path and string.sub(path, 1, #prefix) == prefix then
+        return string.sub(path, #prefix + 1)
+    end
+end
+
+--- Start decoding the selected file. If the estimate doesn't fit, the cached
+--- flights go, then a saved latest; the flight is loaded even if it still
+--- doesn't fit.
+local function load(host, state, selected)
+    local nav, ops, path = state.nav, selected.ops, selected.path
+    -- A step keeps only where it came from; the previous flight reopens if
+    -- the step falls back to it.
+    local from = nav.from
+    if from and from.result then
+        local name = from.name or from.live and liveName(state, from.result)
+        nav.from = { name = name, path = from.path, live = from.live }
+    end
+    if host.debrief then
+        view.destroy(host)
+    end
+    local latest = deps.latest(host)
+    local evicted = reserve(state, selected.size, latest)
+    -- Current heap includes the held latest. File size estimates the extra
+    -- decode and view heap: TX16S loads grew about 240 KiB plus 12 times the
+    -- file's size, with some margin here.
+    local extra = 256 + selected.size * 14 / 1024
+    if evicted or collectgarbage("count") + extra > HEAP_KIB then
+        collectgarbage()
+    end
+    -- Still short: drop the whole cache and a saved latest together, then
+    -- collect once more. A latest without its file can't be read back, so it
+    -- stays. The flight loads even if it still doesn't fit.
+    if collectgarbage("count") + extra > HEAP_KIB then
+        local freed = nav.recent[1] ~= nil
+        while nav.recent[1] do
+            uncache(state, nav.recent[1])
+        end
+        if latest and latest.savedPath and not latest.released and ops.stat(latest.savedPath) then
+            latest.tiles, latest.marks, latest.released = nil, nil, true
+            freed = true
+        end
+        if freed then
+            collectgarbage()
+        end
+    end
+    selected.handle = ops.open(path, "r")
+    local function read(limit)
+        return ops.read(selected.handle, limit)
+    end
+    local function rewind()
+        ops.close(selected.handle)
+        selected.handle = ops.open(path, "r")
+        return selected.handle ~= nil, "cannot reopen file"
+    end
+    selected.decoder = selected.handle and state.codec.decoder(read, rewind)
+end
+
+local function choose(host, state, selected)
+    host.debriefSelected = selected
+    state.dirty = true
+    if state.rows then
+        host.debriefHistoryOverlay:set({ h = state.height - state.barHeight })
+    end
+end
+
+--- Load the released latest again from its saved file.
+local function reloadLatest(host, state, latest)
+    state.ops, state.codec = state.ops or verifiedFile.operations(), state.codec or deps.codec()
+    state.nav = state.nav or { cache = {}, recent = {}, bytes = 0 }
+    local path = latest.savedPath
+    local info = state.ops.stat(path)
+    local selected = {
+        name = state.folder and liveName(state, latest),
+        path = path,
+        ops = state.ops,
+        progress = 0,
+        size = math.max(1, info and info.size or 1),
+        live = true,
+        reload = latest,
+    }
+    choose(host, state, selected)
+    load(host, state, selected)
+end
+
+function history.browseLatest(host, result)
+    host.debriefBrowse = {
+        latest = result,
+        pageRoot = host.page,
+        layout = host.layoutName,
+        modelFilename = modelFilename(),
+        width = host.zone.w,
+        height = host.zone.h,
+        headers = {},
+        nav = { cache = {}, recent = {}, bytes = 0 },
+    }
+    local sheet = host.debrief
+    if result.released and not (sheet and sheet.result == result and view.ready(sheet)) then
+        reloadLatest(host, host.debriefBrowse, result)
+    else
+        host.debriefSelected = { opened = true, result = result, live = true }
+    end
 end
 
 --- Begin opening `name`; a missing file is dropped instead.
@@ -457,82 +653,229 @@ local function startOpen(host, state, name)
         drop(state, name)
         return
     end
+    state.nav = state.nav or { cache = {}, recent = {}, bytes = 0 }
+    local latest = deps.latest(host)
+    if latest and latest.savedPath == path and latest.released then
+        reloadLatest(host, state, latest)
+        return true
+    end
     local selected = { name = name, path = path, ops = ops, progress = 0, size = math.max(1, info.size or 1) }
-    local handle = ops.open(path, "r")
-    selected.handle = handle
-    local function read(limit)
-        return ops.read(selected.handle, limit)
+    if latest and latest.savedPath == path then
+        selected.result, selected.live, selected.progress = latest, true, 50
+    else
+        local cached = state.nav.cache[name]
+        if cached then
+            selected.result, selected.progress = cached.result, 50
+        else
+            choose(host, state, selected)
+            load(host, state, selected)
+            return true
+        end
     end
-    local function rewind()
-        ops.close(selected.handle)
-        selected.handle = ops.open(path, "r")
-        return selected.handle ~= nil, "cannot reopen file"
-    end
-    selected.decoder = handle and state.codec.decoder(read, rewind)
-    host.debriefSelected = selected
-    state.dirty = true
-    host.debriefHistoryOverlay:set({ h = state.height - state.barHeight })
+    choose(host, state, selected)
+    return true
 end
 
-local function finishOpen(host, state, reason, detail)
-    local selected = cancelOpen(host)
-    host.debriefHistoryOverlay:set({ h = state.height })
-    lvgl.show(host.debriefHistoryOverlay)
-    if reason and selected then
-        damagedSet(host)[selected.path] = true
-        local header = state.headers[selected.name]
-        state.headers[selected.name] = { reason = "Damaged", flight = header and header.flight }
-        print(
-            "[AeroGrid] ERROR debrief history: "
-                .. selected.path
-                .. ": "
-                .. tostring(reason)
-                .. (detail and ": " .. tostring(detail) or "")
-        )
+local function finishOpen(host, state)
+    cancelOpen(host)
+    state.nav, state.endBrowse = nil, nil
+    if state.rows then
+        host.debriefHistoryOverlay:set({ h = state.height })
+        lvgl.show(host.debriefHistoryOverlay)
+        state.dirty = true
+    else
+        host.debriefBrowse = nil
+        host.touchTapHandled = true
     end
-    state.dirty = true
 end
 
---- Step the selected flight: decode, wait for its view, open it, and come back.
-local function advanceSelected(host, state, selected, allowance)
-    if selected.opened then
-        if not (host.debrief and host.debrief.shown) then
+local function cannotOpen(host, state, selected, reason, detail)
+    local name, path = selected.name, selected.path
+    local missing = path and not state.ops.stat(path)
+    if selected.reload then
+        -- The released latest can't come back; its pill goes away.
+        host.debriefFailure = selected.reload
+    end
+    if missing then
+        if name and state.names then
+            drop(state, name)
+        end
+    elseif path then
+        local status = reason == "Saved by a newer AeroGrid" and reason or "Damaged"
+        local reasons = damagedSet(host)
+        if not reasons[path] then
+            print("[AeroGrid] ERROR debrief history: " .. path .. ": " .. reason .. (detail and ": " .. detail or ""))
+        end
+        reasons[path] = status
+        if name then
+            local header = state.headers[name]
+            state.headers[name] = { reason = status, flight = header and header.flight }
+            uncache(state, name)
+        end
+        resetArrows(state)
+        state.dirty = true
+    end
+    if state.nav.from then
+        cancelOpen(host)
+        host.debriefSelected = { progress = 0, waiting = true }
+    else
+        finishOpen(host, state)
+        -- A deleted latest just goes; other failures are reported.
+        if selected.reload and not state.rows and not missing then
+            error((path or "latest debrief") .. ": " .. reason, 0)
+        end
+    end
+end
+
+local ARROW = { [1] = "older", [-1] = "newer" }
+
+local function firstNeighbor(state, selected, direction)
+    local names = state.names
+    local name = selected.name or selected.live and selected.result and liveName(state, selected.result)
+    if name then
+        local index = archive.position(names, name)
+        local listed = names[index] == name
+        if listed or not selected.live then
+            return direction < 0 and index - 1 or listed and index + 1 or index
+        end
+    end
+    return direction > 0 and 1 or 0
+end
+
+-- An arrow is nil until checked, false at an end, true for the unsaved live result, or a file name.
+local function probe(host, state, selected, direction, allowance)
+    local nav, names = state.nav, state.names
+    local key = ARROW[direction]
+    if nav[key] ~= nil or not names then
+        return
+    end
+    if nav.scanDirection ~= direction then
+        nav.cursor, nav.scanDirection = firstNeighbor(state, selected, direction), direction
+    end
+    for _ = 1, math.max(1, allowance // HEADER_COST) do
+        local name = names[nav.cursor]
+        if not name then
+            local latest = direction < 0 and not selected.live and deps.latest(host)
+            nav[key] = not not (latest and not latest.savedPath and host.debriefFailure ~= latest)
+            break
+        end
+        local header = state.headers[name]
+        if not header then
+            local latest = deps.latest(host)
+            if latest and liveName(state, latest) == name and state.ops.stat(state.folder .. "/" .. name) then
+                -- The retained result is authoritative; don't open its file.
+                header = {}
+            else
+                header = readHeader(host, state, name)
+                if not header then
+                    drop(state, name)
+                    return
+                end
+                state.headers[name], state.dirty = header, true
+            end
+        end
+        if not header.reason then
+            nav[key] = name
+            break
+        end
+        nav.cursor = nav.cursor + direction
+    end
+end
+
+function history.step(host, direction)
+    local state = history.state(host)
+    local nav = state and state.nav
+    if nav and not nav.from and nav[ARROW[direction]] then
+        nav.from, nav.direction = host.debriefSelected, direction
+    end
+end
+
+local function advanceNavigation(host, state, allowance)
+    local nav = state.nav
+    local key = ARROW[nav.direction]
+    probe(host, state, nav.from, nav.direction, allowance)
+    local candidate = nav[key]
+    if candidate == nil then
+        return
+    end
+    if candidate == false then
+        local previous = nav.from
+        nav.from, nav.direction = nil, nil
+        if previous.result then
+            previous.opened = host.debrief and host.debrief.shown and host.debrief.result == previous.result or nil
+            host.debriefSelected = previous
+        elseif previous.live then
+            -- The latest comes back from the service, reloading if released.
+            local latest = deps.latest(host)
+            if latest and host.debriefFailure ~= latest then
+                host.debriefSelected = { result = latest, live = true, progress = 50 }
+            else
+                finishOpen(host, state)
+            end
+        elseif not startOpen(host, state, previous.name) then
             finishOpen(host, state)
         end
+    elseif candidate == true then
+        local latest = deps.latest(host)
+        if latest and not latest.savedPath and host.debriefFailure ~= latest then
+            host.debriefSelected = { result = latest, live = true, progress = 50 }
+        else
+            nav[key] = false
+        end
+    else
+        startOpen(host, state, candidate)
+    end
+end
+
+--- Step the selected flight, then rebuild and reveal its view.
+local function advanceSelected(host, state, selected, allowance)
+    local sheet = host.debrief
+    if selected.result and selected.result.released and not (sheet and sheet.result == selected.result) then
+        reloadLatest(host, state, selected.result)
         return
     end
     if selected.result then
-        local view = host.debrief
         if host.debriefFailure == selected.result then
-            finishOpen(host, state, "cannot build debrief")
-        elseif view and view.result == selected.result and host.debriefModule.ready(view) then
+            cannotOpen(host, state, selected, "cannot build debrief")
+        elseif sheet and sheet.result == selected.result and host.debriefModule.ready(sheet) then
             host.debriefModule.open(host, selected.result)
             selected.opened = true
-            lvgl.hide(host.debriefHistoryOverlay)
+            state.nav.from, state.nav.direction = nil, nil
+            resetArrows(state)
+            if not selected.live then
+                remember(host, state, selected)
+            end
+            if state.rows then
+                lvgl.hide(host.debriefHistoryOverlay)
+            end
         end
         return
     end
+    if selected.decoded then
+        collectgarbage()
+        selected.result, selected.decoded = selected.decoded, nil
+        return
+    end
     if not selected.decoder then
-        if not state.ops.stat(selected.path) then
-            finishOpen(host, state)
-            drop(state, selected.name)
-        else
-            finishOpen(host, state, "Read failed", "cannot open file")
-        end
+        cannotOpen(host, state, selected, "Read failed", "cannot open file")
         return
     end
     local decoder = selected.decoder
     local result, reason, detail = decoder:step(allowance)
     if result then
         state.ops.close(selected.handle)
-        selected.handle, selected.decoder, selected.result, selected.progress = nil, nil, result, 50
-    elseif result == nil then
-        if not state.ops.stat(selected.path) then
-            finishOpen(host, state)
-            drop(state, selected.name)
-        else
-            finishOpen(host, state, reason, detail)
+        local latest = selected.reload
+        if latest then
+            if latest.released then
+                latest.tiles, latest.marks, latest.released = result.tiles, result.marks, nil
+            end
+            result = latest
         end
+        -- The decoder's garbage is collected in the next step, before the
+        -- view build sees the result.
+        selected.handle, selected.decoder, selected.decoded, selected.progress = nil, nil, result, 50
+    elseif result == nil then
+        cannotOpen(host, state, selected, reason, detail)
     else
         local done = decoder.verified and selected.size + (decoder.size or 0) or (decoder.size or 0)
         selected.progress = math.min(49, done * 25 // selected.size)
@@ -541,20 +884,31 @@ end
 
 --- Whether `advance` has work to do now.
 function history.busy(host, now)
-    local state = host.debriefHistory
+    local state = history.state(host)
     if not state then
         return false
     end
-    local selected = host.debriefSelected
+    local selected, nav = host.debriefSelected, state.nav
+    if state.endBrowse or nav and nav.from and selected and (selected.opened or selected.waiting) then
+        return true
+    end
     if selected then
         if selected.opened then
-            return not (host.debrief and host.debrief.shown)
+            local sheet = host.debrief
+            if not (sheet and sheet.shown) then
+                return true
+            end
+            if sheet.arrows and state.names and (nav.older == nil or nav.newer == nil) then
+                return true
+            end
         elseif selected.result then
             local view = host.debrief
-            return host.debriefFailure == selected.result
+            return selected.result.released
+                or host.debriefFailure == selected.result
                 or view ~= nil and view.result == selected.result and host.debriefModule.ready(view)
+        else
+            return true
         end
-        return true
     end
     if state.dirty or state.action or state.lister or state.temporary or not state.folder and not state.message then
         return true
@@ -562,19 +916,25 @@ function history.busy(host, now)
     if state.pollAt and (now or getTime()) >= state.pollAt then
         return true
     end
-    for _, name in ipairs(pageNames(state)) do
-        if state.headers[name] == nil then
-            return true
+    if state.rows and not selected then
+        for _, name in ipairs(pageNames(state)) do
+            if state.headers[name] == nil then
+                return true
+            end
         end
     end
     return false
 end
 
 function history.advance(host, allowance)
-    local state = host.debriefHistory
+    local state = history.state(host)
     local now = getTime()
-    local selected = host.debriefSelected
-    if selected then
+    local selected, nav = host.debriefSelected, state.nav
+    if state.endBrowse or selected and selected.opened and not (host.debrief and host.debrief.shown) then
+        finishOpen(host, state)
+    elseif nav and nav.from and (selected == nav.from or selected.waiting) then
+        advanceNavigation(host, state, allowance)
+    elseif selected and not selected.opened then
         advanceSelected(host, state, selected, allowance)
     elseif state.action then
         local action = state.action
@@ -607,6 +967,15 @@ function history.advance(host, allowance)
         if not state.folder then
             state.message = nil
         else
+            local owner = host.flightFactory and host.flightFactory.broker
+            local status, id
+            if owner then
+                status, id = owner:debriefOwner()
+            end
+            if status ~= "owned" or id ~= state.id then
+                state.closing = true
+                return
+            end
             -- Saves are watched while the history is open: rows wait while one
             -- runs, and the folder is listed again once any save has ended.
             local saving = savePending(host)
@@ -632,7 +1001,10 @@ function history.advance(host, allowance)
             state.temporary = state.lister.temporary
             -- Headers already read stay; names no longer listed aren't shown.
             state.names, state.lister, state.dirty = names, nil, true
-            state.page = math.min(state.page, math.max(0, (#names - 1) // pageSize(state)))
+            resetArrows(state)
+            if state.rows then
+                state.page = math.min(state.page, math.max(0, (#names - 1) // pageSize(state)))
+            end
         elseif done == nil then
             print("[AeroGrid] ERROR debrief history: " .. tostring(names))
             state.lister, state.message, state.dirty = nil, MESSAGES.unreadable, true
@@ -645,7 +1017,12 @@ function history.advance(host, allowance)
         else
             state.ops.remove(path)
         end
-    elseif state.names and not state.dirty then
+    elseif selected and state.names and host.debrief.arrows then
+        local direction = nav.older == nil and 1 or nav.newer == nil and -1
+        if direction then
+            probe(host, state, selected, direction, allowance)
+        end
+    elseif state.rows and state.names and not state.dirty then
         local spent = 0
         for _, name in ipairs(pageNames(state)) do
             if state.headers[name] == nil then
@@ -664,26 +1041,44 @@ function history.advance(host, allowance)
             end
         end
     end
-    if state.dirty and host.debriefHistory == state then
-        render(host, state)
+    if state.rows and state.dirty and host.debriefHistory == state then
+        -- A hidden history is repainted when the pilot comes back to it.
+        if not (host.debriefSelected and host.debriefSelected.opened) then
+            render(host, state)
+        else
+            state.dirty = nil
+        end
+    elseif not state.rows then
+        state.dirty = nil
+    end
+    if host.debrief and host.debrief.shown and state.nav then
+        view.navigation(host, not not state.nav.older, not not state.nav.newer)
     end
 end
 
 function history.handle(host, event, touch)
-    local state = host.debriefHistory
+    local state = history.state(host)
     if not state then
         return false
     end
     if matches(event, "EVT_VIRTUAL_EXIT") or matches(event, "EVT_EXIT_BREAK") then
-        state.closing = true
+        if state.rows and state.nav and state.nav.from then
+            state.endBrowse = true
+        else
+            state.closing = true
+        end
     elseif host.debriefSelected then
         -- While a flight loads only Close works.
         if host.gesture.touch(event) then
             local tap
             state.press, tap = host.gesture.track(state.press, event, touch)
             if tap then
-                if inside(tap, state.closeButton.rect) then
-                    state.closing = true
+                if state.closeButton and inside(tap, state.closeButton.rect) then
+                    if state.nav and state.nav.from then
+                        state.endBrowse = true
+                    else
+                        state.closing = true
+                    end
                 end
                 host.touchTapHandled = true
             end

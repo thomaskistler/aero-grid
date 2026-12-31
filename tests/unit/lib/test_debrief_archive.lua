@@ -101,6 +101,9 @@ do
     for index, name in ipairs(expected) do
         assert(names[index] == name, index .. ": " .. tostring(names[index]))
     end
+    assert(archive.position(names, "2026-12-03-090507-10.bin") == 2, "navigation uses numeric suffix order")
+    table.remove(names, 2)
+    assert(archive.position(names, "2026-12-03-090507-10.bin") == 2, "a removed flight still anchors its neighbors")
     assert(#lister.temporary == 1 and lister.temporary[1] == FOLDER .. "/2026-12-05-080000.bin.tmp")
 end
 
