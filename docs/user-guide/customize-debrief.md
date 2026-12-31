@@ -18,8 +18,9 @@ and prepare its debrief.
 ## View the debrief
 
 After a flight, the **Preparing debrief** bar shows progress while AeroGrid
-prepares your flight summary and telemetry charts. When it changes to
+prepares and saves your flight summary and telemetry charts. When it changes to
 **Debrief ready**, enter fullscreen and tap the bar to review your flight.
+If saving fails, you can still review the debrief and see why it wasn't saved.
 
 ![Dashboard with the Debrief ready bar at the bottom](../assets/editor/debrief-ready.png)
 

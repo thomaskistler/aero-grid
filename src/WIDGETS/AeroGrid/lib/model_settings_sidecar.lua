@@ -55,6 +55,17 @@ function sidecar.new(widgetPath, env, writer, operations)
         end
         return output.name, output
     end
+    function backend:debriefId()
+        local id, message = name()
+        if not id then
+            return "error", message
+        elseif id == "" then
+            return "none", "Save Model settings once to keep a debrief history for this model."
+        elseif not sidecar.validId(id) then
+            return "blocked", "Clear the CH32 name so Model settings can link this model."
+        end
+        return "owned", id
+    end
     function backend:read(_, backup)
         local id, message = name()
         if not id then
@@ -157,9 +168,12 @@ function sidecar.new(widgetPath, env, writer, operations)
                 return false, "Cannot verify CH32 settings ID; reload and retry saving"
             end
         else
-            return self:check(info)
+            local ok, err = self:check(info)
+            if not ok then
+                return false, err
+            end
         end
-        return true
+        return true, id
     end
     return backend
 end

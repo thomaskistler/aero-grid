@@ -229,6 +229,8 @@ function broker:reset(filename)
     self.countDue, self.countImportFailed = nil, nil
     self.countStarted = nil
     self.filename, self.epoch = filename, self.epoch + 1
+    self.modelGeneration = (self.modelGeneration or 0) + 1
+    self.debriefId = nil
     self.session, self.smart, self.signature, self.output = nil, nil, nil, nil
     self.document, self.loadError, self.settingsAdoption = nil, nil, nil
     self.settingsError = nil
@@ -248,7 +250,22 @@ function broker:reset(filename)
     self.dormantRevision = nil
 end
 
-function broker:setDocument(document)
+function broker:debriefOwner()
+    if self.loadError then
+        return "error", "Cannot load Model settings: " .. self.loadError
+    elseif self.settingsError then
+        return "error", self.settingsError
+    elseif not self.documentLoaded or self.settingsAdoption or not self.store then
+        return "pending"
+    end
+    local status, id = self.store:debriefId()
+    if status == "owned" and id ~= self.debriefId then
+        return "error", "Model settings are not linked to this model."
+    end
+    return status, id
+end
+
+function broker:setDocument(document, debriefId)
     assert(
         document.modelFilename == nil or document.modelFilename == self.filename,
         "Model changed; reopen model settings"
@@ -286,6 +303,7 @@ function broker:setDocument(document)
         end
     end
     self.document = document
+    self.debriefId = debriefId
     self.countDirty = true
     self:dropTasks()
     if self.countTask then
@@ -395,7 +413,7 @@ function broker:saveCount()
     local ok, document = self.store:commit(pending.prepared)
     assert(ok, document)
     self.pendingCount = nil
-    self:setDocument(document)
+    self:setDocument(document, self.store.committedId)
     self.state.importNotice = pending.imported and pending.imported.notice or self.state.importNotice
     self.state.diagnosticRevision = (self.state.diagnosticRevision or 0) + 1
 end
@@ -442,7 +460,13 @@ local function endHeader(self, observedAt)
         })
     end
     return snapshot({
-        identity = snapshot({ epoch = self.epoch, sequence = self.sequence }),
+        identity = snapshot({
+            epoch = self.epoch,
+            sequence = self.sequence,
+            filename = self.filename,
+            generation = self.modelGeneration,
+            archiveId = self.debriefId,
+        }),
         flight = self.state.countAvailable and self.state.displayCount or nil,
         model = type(info) == "table" and info.name or nil,
         date = clock,
@@ -1024,7 +1048,7 @@ local function countStep(task, now, granted)
 end
 
 --- The broker's scheduler tasks, shared by every member widget's scheduler.
---- Only the count has work of its own; detection runs in the flight task.
+--- Count persistence and debrief saving have their own steps.
 function broker:tasks()
     local list = self.taskList
     if list then
@@ -1051,6 +1075,9 @@ function broker:tasks()
         or self.document.flight and self.document.flight.countSource ~= "internal"
     then
         list[#list + 1] = self.countTask
+    end
+    if self.debriefSaves and self.debriefSaves:pending() then
+        list[#list + 1] = self.debriefSaves.task
     end
     self.taskList = list
     return list

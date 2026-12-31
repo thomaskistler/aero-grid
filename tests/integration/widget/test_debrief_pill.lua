@@ -140,7 +140,7 @@ fixture.lvglMock.setFullScreen(true)
 settle(20)
 assert(context.page == page and not pill(), "no debrief, no pill")
 current = makeResult("Pack")
-settle(4)
+settle(2)
 assert(context.debrief and not context.debriefModule.ready(context.debrief), "the view is still building")
 local preparing = pill()
 assert(string.find(preparing, "^PREPARING DEBRIEF %d+%%$"), "the bar says it is preparing: " .. tostring(preparing))
@@ -330,6 +330,7 @@ fixture.pumpUntil(light, function(host)
     return not host.debriefDerivePending
 end, 200, 5)
 local lightResult = makeResult("Light")
+lightResult.saveAttempted, lightResult.saveError = true, "Cannot write debrief: SD card full"
 light.serviceRuntime.byId.debrief = {
     result = function()
         return lightResult
@@ -359,6 +360,10 @@ assert(
     "the light debrief finishes building"
 )
 fixture.pump(light, 2)
+assert(
+    string.find(table.concat(light.debrief.saveNotice, " "), lightResult.saveError, 1, true),
+    "the in-memory debrief explains the save failure"
+)
 assert(lightUi.fill.properties.color == lcd.RGB(0x0F6B78), "the ready light bar is teal")
 assert(lightUi.bottom.properties.color == lightUi.fill.properties.color, "the full ready bar uses one color")
 assert(lightUi.arrow.properties.color == lcd.RGB(0xFFFFFF), "the light ready arrow uses white")

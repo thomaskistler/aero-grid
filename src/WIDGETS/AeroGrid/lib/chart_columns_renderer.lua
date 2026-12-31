@@ -219,6 +219,61 @@ function renderer:paintSlots(limit, first, final)
     return painted, complete
 end
 
+local function drawTrace(parent, points, color)
+    if #points == 1 then
+        local point = points[1]
+        lvgl.rectangle(parent, { x = point[1], y = point[2], w = 1, h = 1, color = color, filled = true })
+    elseif #points > 1 then
+        lvgl.line(parent, { pts = points, color = color, thickness = 1 })
+    end
+end
+
+--- Static debrief traces need not allocate a mutable LVGL object per column.
+--- Batch adjacent spans into one line, breaking it wherever the plot has a gap.
+function renderer:paintTraces(limit)
+    local owners = self.context.columnConsumers
+    local series, painted = self.traceSeries or 1, 0
+    while series <= #owners and painted < limit do
+        local owner = owners[series]
+        local map, slot = owner.map, owner.next or 1
+        local through = (map.last or -1) + 1
+        local look, points, previous = style(self, series), {}, nil
+        while slot <= through and painted < limit do
+            local kind = map.kinds[slot]
+            if kind == "data" or kind == "hold" then
+                local x, width = look.x + slot, map.widths[slot]
+                local low, high, from = map.low[slot], map.high[slot], map.froms[slot]
+                if from then
+                    low, high = math.min(low, from), math.max(high, from)
+                end
+                local bottom = look.bottom
+                local top = math.max(look.top, math.min(bottom, (bottom - (high - look.low) * look.scale + 0.5) // 1))
+                local last = math.max(look.top, math.min(bottom, (bottom - (low - look.low) * look.scale + 0.5) // 1))
+                if previous and x ~= previous[1] + 1 then
+                    drawTrace(self.seriesRoots[series], points, look.color)
+                    points, previous = {}, nil
+                end
+                if previous and math.abs(previous[2] - last) < math.abs(previous[2] - top) then
+                    top, last = last, top
+                end
+                points[#points + 1] = { x, top }
+                if width > 1 or last ~= top then
+                    points[#points + 1] = { x + width - 1, last }
+                end
+                previous = points[#points]
+            end
+            slot, painted = slot + 1, painted + 1
+        end
+        drawTrace(self.seriesRoots[series], points, look.color)
+        owner.next = slot
+        if slot > through then
+            series = series + 1
+        end
+    end
+    self.traceSeries = series
+    return painted, series > #owners
+end
+
 --- Hide previously drawn columns, at most `limit` objects per call; a reset
 --- sweeps the old columns away in bounded steps.
 ---@return integer visited

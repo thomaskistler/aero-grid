@@ -253,6 +253,29 @@ for _, item in ipairs(state.items) do
     end
     assert(lines == 2, "a connector per pause, got " .. lines)
     assert(down == 2 and up == 1, "a marker per arming and disarming")
+    for index, series in ipairs(item.tile.series) do
+        local map, segments = series.columns, item.renderer.seriesRoots[index].children
+        local plotted = 0
+        for _, kind in pairs(map.kinds) do
+            if kind == "data" or kind == "hold" then
+                plotted = plotted + 1
+            end
+        end
+        assert(#segments > 0 and #segments < plotted, "completed columns share LVGL objects")
+        for _, segment in ipairs(segments) do
+            local points = segment.properties.pts
+            if points then
+                for point = 2, #points do
+                    local left = points[point - 1][1] - item.area.x + 1
+                    local right = points[point][1] - item.area.x + 1
+                    assert(
+                        right <= left + 1 or map.kinds[left] == "hold" and right == left + map.widths[left] - 1,
+                        "only holds may bridge multiple columns"
+                    )
+                end
+            end
+        end
+    end
 end
 
 -- Every tile size keeps a third of its height for the plot, with each label
